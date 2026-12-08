@@ -9,8 +9,15 @@ const App = (() => {
 
   // ── WebSocket ──────────────────────────────────────────────────────────────
 
+  // [APP-01]
+  function safe(fn) {
+    return (...args) => {
+      try { fn(...args); } catch (err) { console.error('NeoBerry :', err); }
+    };
+  }
+
   function initSocket() {
-    _socket = io({ transports: ['websocket'], reconnectionDelay: 1000 });
+    _socket = io({ reconnectionDelay: 1000 });
 
     _socket.on('connect', () => {
       _setBadge('ws-badge', 'ws-label', 'En ligne', true);
@@ -22,23 +29,23 @@ const App = (() => {
       _setBadge('ws-badge', 'ws-label', 'Erreur WS', false);
     });
 
-    _socket.on('system_snapshot', (data) => {
+    _socket.on('system_snapshot', safe((data) => {
       if (data.gpio)    GPIO.applySnapshot(data.gpio);
       if (data.system)  SystemWidget.update(data.system);
       if (data.network) NetworkWidget.update(data.network);
       if (data.storage) StorageWidget.update(data.storage);
       if (data.battery) BatteryWidget.applySnapshot(data.battery);
       if (data.bt)      BT.applySnapshot(data.bt);
-    });
+    }));
 
-    _socket.on('metrics', (data) => {
+    _socket.on('metrics', safe((data) => {
       if (data.system)  SystemWidget.update(data.system);
       if (data.network) NetworkWidget.update(data.network);
       if (data.storage) StorageWidget.update(data.storage);
       if (data.battery) BatteryWidget.update(data.battery);
-    });
+    }));
 
-    _socket.on('gpio_state',          ({ pin, state }) => GPIO.applyPinState(pin, state));
+    _socket.on('gpio_state', safe(({ pin, state }) => GPIO.applyPinState(pin, state)));
     BT.bind(_socket);
   }
 

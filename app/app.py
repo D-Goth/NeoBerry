@@ -6,7 +6,7 @@ Flask + Flask-SocketIO  |  async_mode=threading (pas besoin d'eventlet)
 import os, threading, time, logging
 from flask import Flask, render_template, redirect, url_for, request, jsonify
 from flask_login import LoginManager, login_required, current_user
-from flask_socketio import SocketIO, emit
+from flask_socketio import SocketIO, emit, join_room
 
 from core.auth    import User, pam_authenticate
 from core.gpio    import GPIOManager
@@ -23,7 +23,7 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("NEOBERRY_SECRET", os.urandom(32))
 
 # ── IMPORTANT: threading, pas eventlet ──────────────────────────────────────
-socketio = SocketIO(app, async_mode="threading",
+socketio = SocketIO(app, async_mode="threading", manage_session=False,
                     logger=False, engineio_logger=False)
 
 login_manager = LoginManager(app)
@@ -35,7 +35,9 @@ network = NetworkMonitor()
 storage = StorageMonitor()
 battery = BatteryMonitor()
 bt      = BluetoothManager()
-bt.on_event = lambda name, payload: socketio.emit(name, payload)
+# [SYS-02]
+AUTH_ROOM = "authenticated"
+bt.on_event = lambda name, payload: socketio.emit(name, payload, to=AUTH_ROOM)
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
 
@@ -73,7 +75,7 @@ def dashboard():
 def gpio_toggle(pin):
     state  = bool(request.get_json(force=True).get("state", False))
     result = gpio.set_pin(pin, state)
-    socketio.emit("gpio_state", {"pin": pin, "state": state})
+    socketio.emit("gpio_state", {"pin": pin, "state": state}, to=AUTH_ROOM)
     return jsonify(result)
 
 @app.route("/api/gpio/<int:pin>/mode", methods=["POST"])
@@ -236,6 +238,7 @@ def api_battery():          return jsonify(battery.snapshot())
 def ws_connect():
     if not current_user.is_authenticated:
         return False
+    join_room(AUTH_ROOM)
     log.info("WS connect: %s", request.sid)
     emit("system_snapshot", {
         "gpio":    gpio.snapshot(),
@@ -256,7 +259,7 @@ def ws_gpio_toggle(data):
         return {"ok": False, "error": "Authentification requise"}
     pin, state = int(data.get("pin",0)), bool(data.get("state",False))
     result = gpio.set_pin(pin, state)
-    emit("gpio_state", {"pin": pin, "state": state}, broadcast=True)
+    emit("gpio_state", {"pin": pin, "state": state}, to=AUTH_ROOM)
     return result
 
 # ── Push loop ────────────────────────────────────────────────────────────────
@@ -270,7 +273,7 @@ def _push_loop():
                 "network": network.snapshot(),
                 "storage": storage.snapshot(),
                 "battery": battery.snapshot(),
-            })
+            }, to=AUTH_ROOM)
         except Exception as e:
             log.error("Push loop: %s", e)
 

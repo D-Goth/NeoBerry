@@ -687,6 +687,8 @@ body::before {
   font-family: var(--mono); font-size: .8rem;
   resize: vertical; min-height: 56px; transition: border-color var(--t-f);
 }
+[hidden] { display: none !important; }
+
 .bt-channel { width: 64px; min-height: 0; resize: none; padding: 5px 7px; }
 
 .bt-issue {

@@ -430,3 +430,27 @@ Abonnement aux événements WebSocket du module Bluetooth.
     socket.on('bt_agent_request',   onAgentRequest);
     …
 ```
+## SYS-02
+
+**Fichier :** `app/app.py`
+
+Salle Socket.IO réservée aux clients connectés. Le gestionnaire de connexion refuse les clients sans session et ajoute les autres à cette salle ; tous les événements temps réel (métriques, GPIO, Bluetooth) ne sont envoyés qu'à elle. `manage_session=False` laisse Flask gérer la session (évite une incompatibilité Flask 3 / Flask-SocketIO 5.3).
+
+```python
+AUTH_ROOM = "authenticated"
+bt.on_event = lambda name, payload: socketio.emit(name, payload, to=AUTH_ROOM)
+```
+
+## APP-01
+
+**Fichier :** `app/static/js/app.js`
+
+Enveloppe les gestionnaires d'événements Socket.IO : une erreur dans un widget est journalisée sans bloquer le client. Avant ce correctif, une erreur de jauge pendant le premier instantané empêchait l'événement `connect` et le badge restait sur « Connexion… ».
+
+```javascript
+function safe(fn) {
+  return (...args) => {
+    try { fn(...args); } catch (err) { console.error('NeoBerry :', err); }
+  };
+}
+```
