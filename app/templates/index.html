@@ -181,6 +181,19 @@
       </div>
       <button class="modal__close" onclick="closeBluetooth()">✕</button>
     </div>
+    <div class="bt-issue" id="bt-issue" hidden>
+      <span class="bt-issue__text" id="bt-issue-text"></span>
+      <button class="bt-action bt-action--blue" id="bt-issue-btn" hidden></button>
+    </div>
+    <div class="bt-agent" id="bt-agent" hidden>
+      <div class="bt-agent__title" id="bt-agent-title"></div>
+      <div class="bt-agent__code" id="bt-agent-code"></div>
+      <input class="bt-input bt-agent__input" id="bt-agent-input" maxlength="16" autocomplete="off" hidden>
+      <div class="bt-agent__actions">
+        <button class="bt-action bt-action--red" onclick="BT.agentAnswer(false)">Refuser</button>
+        <button class="bt-action bt-action--green" onclick="BT.agentAnswer(true)">Accepter</button>
+      </div>
+    </div>
     <div class="modal__body">
       <div class="modal__pane">
         <div class="flex items-center gap-8">
@@ -197,7 +210,11 @@
         <div style="background:rgba(0,0,0,.3);border:1px solid var(--glass-border);border-radius:var(--r-md);padding:10px;display:flex;flex-direction:column;gap:7px;">
           <div style="font-size:.72rem;color:var(--txt-2)" id="bt-send-target">Sélectionnez un appareil connecté</div>
           <textarea class="bt-input" id="bt-send-input" placeholder="Message à envoyer…"></textarea>
-          <button class="ctrl-btn ctrl-btn--bt" onclick="BT.sendData()" style="align-self:flex-end">Envoyer ↗</button>
+          <div class="flex items-center gap-8" style="justify-content:flex-end">
+            <label class="muted" style="font-size:.72rem" for="bt-send-channel">Canal RFCOMM</label>
+            <input class="bt-input bt-channel" id="bt-send-channel" type="number" min="1" max="30" value="1">
+            <button class="ctrl-btn ctrl-btn--bt" onclick="BT.sendData()">Envoyer ↗</button>
+          </div>
         </div>
         <div id="bt-send-log" style="font-family:var(--mono);font-size:.7rem;color:var(--txt-3);max-height:70px;overflow-y:auto;"></div>
       </div>

@@ -14,7 +14,7 @@ from core.system  import SystemMonitor
 from core.network import NetworkMonitor
 from core.storage import StorageMonitor
 from core.battery import BatteryMonitor
-from core.bluetooth import BluetoothManager
+from core.bluetooth import BluetoothManager, valid_mac
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
 log = logging.getLogger("neoberry")
@@ -23,7 +23,7 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("NEOBERRY_SECRET", os.urandom(32))
 
 # ── IMPORTANT: threading, pas eventlet ──────────────────────────────────────
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading",
+socketio = SocketIO(app, async_mode="threading",
                     logger=False, engineio_logger=False)
 
 login_manager = LoginManager(app)
@@ -35,6 +35,7 @@ network = NetworkMonitor()
 storage = StorageMonitor()
 battery = BatteryMonitor()
 bt      = BluetoothManager()
+bt.on_event = lambda name, payload: socketio.emit(name, payload)
 
 # ── Auth ─────────────────────────────────────────────────────────────────────
 
@@ -83,52 +84,74 @@ def gpio_mode(pin):
 
 # ── Bluetooth ────────────────────────────────────────────────────────────────
 
+def _mac_or_400(address):
+    mac = valid_mac(address)
+    if not mac:
+        return None, (jsonify({"ok": False, "error": "Adresse MAC invalide"}), 400)
+    return mac, None
+
+@app.route("/api/bluetooth/status", methods=["GET"])
+@login_required
+def bt_status():            return jsonify(bt.status())
+
+@app.route("/api/bluetooth/unblock", methods=["POST"])
+@login_required
+def bt_unblock():           return jsonify(bt.unblock())
+
 @app.route("/api/bluetooth/power", methods=["POST"])
 @login_required
 def bt_power():
-    return jsonify(bt.set_power(bool(request.get_json(force=True).get("on",True))))
+    return jsonify(bt.set_power(bool(request.get_json(force=True).get("on", True))))
 
 @app.route("/api/bluetooth/scan/start", methods=["POST"])
 @login_required
-def bt_scan_start():
-    return jsonify(bt.start_scan(callback=lambda d: socketio.emit("bt_device_found", d)))
+def bt_scan_start():        return jsonify(bt.start_scan())
 
 @app.route("/api/bluetooth/scan/stop", methods=["POST"])
 @login_required
-def bt_scan_stop():
-    return jsonify(bt.stop_scan())
+def bt_scan_stop():         return jsonify(bt.stop_scan())
 
-@app.route("/api/bluetooth/pair/<path:address>",       methods=["POST"])
+@app.route("/api/bluetooth/<action>/<address>", methods=["POST"])
 @login_required
-def bt_pair(address):       return jsonify(bt.pair(address))
+def bt_device_action(action, address):
+    mac, bad = _mac_or_400(address)
+    if bad:
+        return bad
+    actions = {
+        "pair":       bt.pair,
+        "connect":    bt.connect,
+        "disconnect": bt.disconnect,
+        "remove":     bt.remove,
+        "trust":      lambda m: bt.set_trusted(m, True),
+        "untrust":    lambda m: bt.set_trusted(m, False),
+    }
+    if action not in actions:
+        return jsonify({"ok": False, "error": "Action inconnue"}), 404
+    log.info("Bluetooth %s %s par %s", action, mac, current_user.id)
+    return jsonify(actions[action](mac))
 
-@app.route("/api/bluetooth/connect/<path:address>",    methods=["POST"])
+@app.route("/api/bluetooth/agent", methods=["POST"])
 @login_required
-def bt_connect(address):
-    r = bt.connect(address)
-    socketio.emit("bt_connection_change", {"address": address, "connected": r.get("ok")})
-    return jsonify(r)
+def bt_agent_reply():
+    d = request.get_json(force=True) or {}
+    return jsonify(bt.agent_reply(str(d.get("id", "")), bool(d.get("accept")), str(d.get("value", ""))))
 
-@app.route("/api/bluetooth/disconnect/<path:address>", methods=["POST"])
-@login_required
-def bt_disconnect(address):
-    r = bt.disconnect(address)
-    socketio.emit("bt_connection_change", {"address": address, "connected": False})
-    return jsonify(r)
-
-@app.route("/api/bluetooth/remove/<path:address>",     methods=["POST"])
-@login_required
-def bt_remove(address):     return jsonify(bt.remove(address))
-
-@app.route("/api/bluetooth/send",    methods=["POST"])
+@app.route("/api/bluetooth/send", methods=["POST"])
 @login_required
 def bt_send():
-    d = request.get_json(force=True)
-    return jsonify(bt.send_data(d.get("address",""), d.get("message","")))
+    d = request.get_json(force=True) or {}
+    mac, bad = _mac_or_400(d.get("address", ""))
+    if bad:
+        return bad
+    try:
+        channel = int(d.get("channel", 1))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Canal invalide"}), 400
+    return jsonify(bt.send_data(mac, str(d.get("message", "")), channel))
 
 @app.route("/api/bluetooth/devices", methods=["GET"])
 @login_required
-def bt_devices():           return jsonify({"devices": bt.list_paired()})
+def bt_devices():           return jsonify({"devices": bt.list_devices()})
 
 # ── Système ──────────────────────────────────────────────────────────────────
 
@@ -211,6 +234,8 @@ def api_battery():          return jsonify(battery.snapshot())
 
 @socketio.on("connect")
 def ws_connect():
+    if not current_user.is_authenticated:
+        return False
     log.info("WS connect: %s", request.sid)
     emit("system_snapshot", {
         "gpio":    gpio.snapshot(),
@@ -227,6 +252,8 @@ def ws_disconnect():
 
 @socketio.on("gpio_toggle")
 def ws_gpio_toggle(data):
+    if not current_user.is_authenticated:
+        return {"ok": False, "error": "Authentification requise"}
     pin, state = int(data.get("pin",0)), bool(data.get("state",False))
     result = gpio.set_pin(pin, state)
     emit("gpio_state", {"pin": pin, "state": state}, broadcast=True)

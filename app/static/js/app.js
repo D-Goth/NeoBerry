@@ -39,8 +39,7 @@ const App = (() => {
     });
 
     _socket.on('gpio_state',          ({ pin, state }) => GPIO.applyPinState(pin, state));
-    _socket.on('bt_device_found',      BT.onDeviceFound.bind(BT));
-    _socket.on('bt_connection_change', BT.onConnectionChange.bind(BT));
+    BT.bind(_socket);
   }
 
   function getSocket() { return _socket; }
@@ -199,5 +198,5 @@ const App = (() => {
   return { sysAction, resetLayout, setAutostart, showToast, updateNetBadge, api, getSocket };
 })();
 
-function openBluetooth()    { document.getElementById('bt-modal-overlay').classList.add('open'); BT.loadPaired(); }
+function openBluetooth()    { document.getElementById('bt-modal-overlay').classList.add('open'); BT.open(); }
 function closeBluetooth(e)  { if (!e || e.target === document.getElementById('bt-modal-overlay')) document.getElementById('bt-modal-overlay').classList.remove('open'); }

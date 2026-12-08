@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+app/.env
+*.log
+debian/.debhelper/
+debian/neoberry/
+debian/files
+debian/*.substvars
+debian/*.debhelper.log
+dist/

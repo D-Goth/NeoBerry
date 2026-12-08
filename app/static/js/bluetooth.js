@@ -1,339 +1,304 @@
-/**
- * NeoBerry v2 — bluetooth.js
- * Bluetooth modal: power toggle, scan, pair, connect/disconnect, send data.
- */
-
 const BT = (() => {
 
-  let _scanning       = false;
-  let _paired         = [];          // array of device dicts
-  let _discovered     = [];          // devices found during scan
-  let _selectedTarget = null;        // selected device for data send
+  const devices = new Map();
+  let status = {};
+  let target = null;
+  let agentReq = null;
 
-  // ── Icons by device class / icon hint ─────────────────────────────────────
+  const $ = id => document.getElementById(id);
 
+  // [BTJ-01]
   const ICONS = {
-    'audio-headphones': '🎧',
-    'audio-speakers':   '🔊',
-    'audio-headset':    '🎤',
-    'input-mouse':      '🖱',
-    'input-keyboard':   '⌨',
-    'input-gaming':     '🎮',
-    'phone':            '📱',
-    'computer':         '💻',
-    'default':          '📡',
+    'audio-headphones': '🎧', 'audio-headset': '🎧', 'audio-speakers': '🔊',
+    'audio-card': '🔊', 'input-mouse': '🖱', 'input-keyboard': '⌨',
+    'input-gaming': '🎮', 'input-tablet': '✍', 'phone': '📱', 'computer': '💻',
   };
 
-  function _icon(dev) {
-    return ICONS[dev.icon] || ICONS.default;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function rssiBars(rssi) {
+    if (rssi == null) return '';
+    const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -80 ? 2 : 1;
+    return '▂▄▆█'.slice(0, n).padEnd(4, '·') + ` ${rssi} dBm`;
   }
 
-  function _rssiBar(rssi) {
-    if (!rssi || rssi <= -100) return '▁▁▁';
-    if (rssi >= -50) return '▇▇▇';
-    if (rssi >= -70) return '▇▇▁';
-    return '▇▁▁';
+  function setFooter(msg, kind) {
+    const el = $('bt-status-text');
+    if (!el) return;
+    el.textContent = msg;
+    el.style.color = kind === 'bad' ? '#ff4444' : kind === 'ok' ? 'var(--pin-on)' : '';
   }
 
-  // ── Power ─────────────────────────────────────────────────────────────────
+  async function call(url, body) {
+    try {
+      const r = await fetch(url, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return await r.json();
+    } catch {
+      return { ok: false, error: 'Erreur réseau' };
+    }
+  }
+
+  // [BTJ-02]
+  function applyStatus(st) {
+    status = st || {};
+    const toggle = $('bt-power-toggle');
+    if (toggle) toggle.checked = !!status.powered;
+
+    const box = $('bt-issue');
+    const btn = $('bt-issue-btn');
+    const issue = status.issue;
+    if (box) {
+      box.hidden = !issue;
+      box.classList.toggle('bt-issue--bad', !!issue && issue.code !== 'powered_off');
+      $('bt-issue-text').textContent = issue ? issue.message : '';
+      btn.hidden = !(issue && issue.action);
+      if (issue?.action === 'unblock') { btn.textContent = 'Débloquer'; btn.onclick = unblock; }
+      if (issue?.action === 'power')   { btn.textContent = 'Allumer';   btn.onclick = () => setPower(true); }
+    }
+
+    const scanBtn = $('bt-scan-btn');
+    if (scanBtn) {
+      scanBtn.disabled = !status.powered;
+      scanBtn.innerHTML = status.scanning ? '<span class="scan-ring"></span> Arrêter' : 'Démarrer le scan';
+    }
+    if (!issue) setFooter(status.adapter ? `Adaptateur ${status.adapter}` : 'Prêt');
+  }
+
+  async function refreshStatus() {
+    applyStatus(await call('/api/bluetooth/status'));
+  }
+
+  async function unblock() {
+    setFooter('Déblocage rfkill…');
+    const r = await call('/api/bluetooth/unblock', {});
+    if (!r.ok) setFooter(r.error, 'bad');
+    refreshStatus();
+  }
 
   async function setPower(on) {
-    _setStatus(on ? 'Activation…' : 'Désactivation…');
-    try {
-      const r = await App.api('/api/bluetooth/power', 'POST', { on });
-      _setStatus(r.ok ? (on ? 'Bluetooth activé' : 'Bluetooth désactivé') : (r.error || 'Erreur'));
-    } catch {
-      _setStatus('Erreur réseau');
-    }
+    setFooter(on ? 'Allumage…' : 'Extinction…');
+    const r = await call('/api/bluetooth/power', { on });
+    if (!r.ok) setFooter(r.error, 'bad');
+    refreshStatus();
   }
 
-  // ── Scan ──────────────────────────────────────────────────────────────────
-
+  // [BTJ-03]
   async function toggleScan() {
-    if (_scanning) {
-      await stopScan();
-    } else {
-      await startScan();
-    }
-  }
-
-  async function startScan() {
-    _discovered = [];
-    _renderDiscovered();
-    _scanning = true;
-    _updateScanBtn();
-    _setStatus('Scan en cours…');
-
-    try {
-      const r = await App.api('/api/bluetooth/scan/start', 'POST');
-      if (!r.ok) {
-        _scanning = false;
-        _updateScanBtn();
-        _setStatus(r.error || 'Erreur au démarrage du scan');
-      }
-    } catch {
-      _scanning = false;
-      _updateScanBtn();
-      _setStatus('Erreur réseau');
-    }
-  }
-
-  async function stopScan() {
-    try {
-      await App.api('/api/bluetooth/scan/stop', 'POST');
-    } catch {}
-    _scanning = false;
-    _updateScanBtn();
-    _setStatus(`Scan terminé — ${_discovered.length} appareil(s) trouvé(s)`);
-  }
-
-  // Called by WS event 'bt_device_found'
-  function onDeviceFound(dev) {
-    const exists = _discovered.find(d => d.address === dev.address);
-    if (!exists) {
-      _discovered.push(dev);
-      _renderDiscovered();
-    }
-  }
-
-  function _updateScanBtn() {
-    const btn = document.getElementById('bt-scan-btn');
-    if (!btn) return;
-    if (_scanning) {
-      btn.innerHTML = '<span class="bt-scan-ring"></span> Arrêter';
-    } else {
-      btn.textContent = 'Démarrer le scan';
-    }
-  }
-
-  // ── Pair ──────────────────────────────────────────────────────────────────
-
-  async function pair(address) {
-    _setStatus(`Jumelage de ${address}…`);
-    try {
-      const r = await App.api(`/api/bluetooth/pair/${address}`, 'POST');
-      if (r.ok) {
-        _setStatus('Jumelage réussi ✓');
-        App.showToast('Jumelage réussi', 'green');
-        await loadPaired();
-      } else {
-        _setStatus(r.error || 'Jumelage échoué');
-        App.showToast(r.error || 'Jumelage échoué', 'red');
-      }
-    } catch {
-      _setStatus('Erreur réseau');
-    }
-  }
-
-  // ── Connect / disconnect ───────────────────────────────────────────────────
-
-  async function connect(address) {
-    _setStatus(`Connexion à ${address}…`);
-    try {
-      const r = await App.api(`/api/bluetooth/connect/${address}`, 'POST');
-      if (r.ok) {
-        _setStatus('Connecté ✓');
-        App.showToast('Connecté', 'green');
-      } else {
-        _setStatus(r.error || 'Connexion échouée');
-      }
-    } catch {
-      _setStatus('Erreur réseau');
-    }
-  }
-
-  async function disconnect(address) {
-    _setStatus(`Déconnexion de ${address}…`);
-    try {
-      const r = await App.api(`/api/bluetooth/disconnect/${address}`, 'POST');
-      _setStatus(r.ok ? 'Déconnecté' : (r.error || 'Erreur'));
-    } catch {
-      _setStatus('Erreur réseau');
-    }
-  }
-
-  // Called by WS event 'bt_connection_change'
-  function onConnectionChange({ address, connected }) {
-    const dev = _paired.find(d => d.address === address);
-    if (dev) {
-      dev.connected = connected;
-      _renderPaired();
-    }
-    if (!connected && _selectedTarget === address) {
-      _selectedTarget = null;
-      const lbl = document.getElementById('bt-send-target');
-      if (lbl) lbl.textContent = 'Sélectionnez un appareil connecté';
-    }
-  }
-
-  // ── Remove ─────────────────────────────────────────────────────────────────
-
-  async function remove(address) {
-    if (!confirm('Supprimer ce jumelage ?')) return;
-    try {
-      const r = await App.api(`/api/bluetooth/remove/${address}`, 'POST');
-      if (r.ok) {
-        _setStatus('Appareil supprimé');
-        await loadPaired();
-      } else {
-        _setStatus(r.error || 'Erreur');
-      }
-    } catch {
-      _setStatus('Erreur réseau');
-    }
-  }
-
-  // ── Send data ──────────────────────────────────────────────────────────────
-
-  async function sendData() {
-    if (!_selectedTarget) {
-      App.showToast('Sélectionnez un appareil connecté', 'red');
+    if (status.scanning) {
+      await call('/api/bluetooth/scan/stop', {});
+      status.scanning = false;
+      applyStatus(status);
       return;
     }
-    const input = document.getElementById('bt-send-input');
-    const msg   = (input?.value || '').trim();
-    if (!msg) return;
+    const r = await call('/api/bluetooth/scan/start', {});
+    if (!r.ok) return setFooter(r.error, 'bad');
+    status.scanning = true;
+    applyStatus(status);
+    setFooter('Recherche des appareils à proximité (30 s)…');
+  }
 
-    try {
-      const r = await App.api('/api/bluetooth/send', 'POST', {
-        address: _selectedTarget,
-        message: msg,
-      });
-      _logSend(r.ok
-        ? `✓ Envoyé à ${_selectedTarget} (${r.bytes_sent} octets)`
-        : `✗ Erreur : ${r.error}`);
-      if (r.ok && input) input.value = '';
-    } catch {
-      _logSend('✗ Erreur réseau');
+  function upsert(dev) {
+    if (!dev || !dev.address) return;
+    devices.set(dev.address, { ...(devices.get(dev.address) || {}), ...dev });
+    render();
+  }
+
+  // [BTJ-04]
+  async function action(name, mac, label) {
+    setFooter(`${label}…`);
+    const r = await call(`/api/bluetooth/${name}/${encodeURIComponent(mac)}`, {});
+    if (!r.ok) return setFooter(r.error, 'bad');
+    if (!r.pending) {
+      setFooter('OK', 'ok');
+      loadDevices();
     }
   }
 
-  function _logSend(msg) {
-    const log = document.getElementById('bt-send-log');
-    if (!log) return;
+  const pair       = mac => action('pair', mac, 'Jumelage en cours, suivez les instructions éventuelles');
+  const connect    = mac => action('connect', mac, 'Connexion');
+  const disconnect = mac => action('disconnect', mac, 'Déconnexion');
+  const trust      = (mac, on) => action(on ? 'trust' : 'untrust', mac, on ? 'Approbation' : 'Retrait de l’approbation');
+
+  async function remove(mac) {
+    if (!confirm('Oublier cet appareil ? Il faudra le jumeler à nouveau.')) return;
+    await action('remove', mac, 'Suppression');
+    devices.delete(mac);
+    if (target === mac) selectForSend(null);
+    render();
+  }
+
+  function onResult(kind) {
+    return res => {
+      if (res.ok) setFooter(kind === 'pair' ? 'Jumelage réussi' : 'Terminé', 'ok');
+      else setFooter(res.error, 'bad');
+      hideAgent();
+      loadDevices();
+    };
+  }
+
+  // [BTJ-05]
+  function onAgentRequest(req) {
+    agentReq = req;
+    const who = esc(req.name || req.device);
+    const titles = {
+      confirm:   `Le code ci-dessous s’affiche-t-il aussi sur <b>${who}</b> ?`,
+      authorize: `Autoriser <b>${who}</b> à se connecter ?`,
+      pin:       `Saisissez le code PIN de <b>${who}</b> :`,
+      passkey:   `Saisissez la clé à 6 chiffres affichée sur <b>${who}</b> :`,
+    };
+    $('bt-agent-title').innerHTML = titles[req.kind] || who;
+    $('bt-agent-code').textContent = req.code || '';
+    const input = $('bt-agent-input');
+    input.hidden = !(req.kind === 'pin' || req.kind === 'passkey');
+    input.value = '';
+    $('bt-agent').hidden = false;
+    openModal();
+    if (!input.hidden) input.focus();
+  }
+
+  function onAgentDisplay(d) {
+    agentReq = null;
+    $('bt-agent-title').innerHTML = `Tapez ce code sur <b>${esc(d.device)}</b> puis validez par Entrée :`;
+    $('bt-agent-code').textContent = d.code;
+    $('bt-agent-input').hidden = true;
+    $('bt-agent').hidden = false;
+    openModal();
+  }
+
+  async function agentAnswer(accept) {
+    if (!agentReq) return hideAgent();
+    const value = $('bt-agent-input').value.trim();
+    const r = await call('/api/bluetooth/agent', { id: agentReq.id, accept, value });
+    if (!r.ok) return setFooter(r.error, 'bad');
+    hideAgent();
+  }
+
+  function hideAgent() {
+    agentReq = null;
+    const box = $('bt-agent');
+    if (box) box.hidden = true;
+  }
+
+  function onAgentDone(d) {
+    if (d.expired) setFooter('Demande de jumelage expirée', 'bad');
+    if (!agentReq || agentReq.id === d.id) hideAgent();
+  }
+
+  function openModal() {
+    const o = $('bt-modal-overlay');
+    if (o && !o.classList.contains('open')) o.classList.add('open');
+  }
+
+  // [BTJ-06]
+  async function sendData() {
+    if (!target) return setFooter('Sélectionnez d’abord un appareil connecté', 'bad');
+    const input = $('bt-send-input');
+    const message = input.value;
+    if (!message.trim()) return;
+    const channel = parseInt($('bt-send-channel').value, 10) || 1;
+    const r = await call('/api/bluetooth/send', { address: target, message, channel });
+    log(r.ok ? `✓ ${r.bytes_sent} octets envoyés à ${target}` : `✗ ${r.error}`);
+    if (r.ok) input.value = '';
+  }
+
+  function log(msg) {
+    const el = $('bt-send-log');
+    if (!el) return;
     const line = document.createElement('div');
-    line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
-    log.appendChild(line);
-    log.scrollTop = log.scrollHeight;
+    line.textContent = `[${new Date().toLocaleTimeString('fr-FR')}] ${msg}`;
+    el.appendChild(line);
+    el.scrollTop = el.scrollHeight;
   }
 
-  // ── Load paired list ───────────────────────────────────────────────────────
+  function selectForSend(mac) {
+    target = mac;
+    const dev = mac && devices.get(mac);
+    $('bt-send-target').textContent = dev ? `Cible : ${dev.name} (${mac})` : 'Sélectionnez un appareil connecté';
+    if (dev) $('bt-send-input').focus();
+    render();
+  }
 
-  async function loadPaired() {
-    try {
-      const r = await App.api('/api/bluetooth/devices', 'GET');
-      _paired = r.devices || [];
-      _renderPaired();
-    } catch {
-      _setStatus('Impossible de charger les appareils');
+  // [BTJ-07]
+  function row(d) {
+    const btns = [];
+    const m = esc(d.address);
+    if (!d.paired) {
+      btns.push(`<button class="bt-action bt-action--blue" onclick="BT.pair('${m}')">Jumeler</button>`);
+    } else if (d.connected) {
+      btns.push(`<button class="bt-action bt-action--blue" onclick="BT.selectForSend('${m}')">Données</button>`);
+      btns.push(`<button class="bt-action bt-action--red" onclick="BT.disconnect('${m}')">Déconnecter</button>`);
+    } else {
+      btns.push(`<button class="bt-action bt-action--green" onclick="BT.connect('${m}')">Connecter</button>`);
     }
+    if (d.paired) {
+      btns.push(`<button class="bt-action" title="${d.trusted ? 'Retirer l’approbation' : 'Approuver (reconnexion auto)'}" onclick="BT.trust('${m}', ${!d.trusted})">${d.trusted ? '★' : '☆'}</button>`);
+      btns.push(`<button class="bt-action bt-action--red" title="Oublier l’appareil" onclick="BT.remove('${m}')">✕</button>`);
+    }
+    const state = d.paired
+      ? (d.connected ? '<span class="text-green">● Connecté</span>' : '<span class="muted">○ Déconnecté</span>')
+      : `<span class="bt-device__rssi">${rssiBars(d.rssi)}</span>`;
+    return `
+      <div class="bt-device ${d.connected ? 'connected' : ''} ${target === d.address ? 'selected' : ''}">
+        <div class="bt-device__icon">${ICONS[d.icon] || '📡'}</div>
+        <div class="bt-device__info">
+          <div class="bt-device__name">${esc(d.name)}</div>
+          <div class="bt-device__addr">${m} &nbsp;${state}</div>
+        </div>
+        <div class="bt-device__actions">${btns.join('')}</div>
+      </div>`;
   }
 
-  // ── Snapshot from WS ──────────────────────────────────────────────────────
+  function render() {
+    const all = [...devices.values()];
+    const paired = all.filter(d => d.paired);
+    const found = all.filter(d => !d.paired).sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999));
+    const empty = txt => `<span class="muted" style="font-size:.8rem">${txt}</span>`;
+    const p = $('bt-paired-list');
+    const f = $('bt-discovered-list');
+    if (p) p.innerHTML = paired.length ? paired.map(row).join('') : empty('Aucun appareil jumelé');
+    if (f) f.innerHTML = found.length ? found.map(row).join('')
+      : empty(status.scanning ? 'Recherche…' : 'Aucun appareil détecté. Lancez un scan.');
+  }
+
+  async function loadDevices() {
+    const r = await call('/api/bluetooth/devices');
+    devices.clear();
+    (r.devices || []).forEach(d => devices.set(d.address, d));
+    render();
+  }
+
+  async function open() {
+    await refreshStatus();
+    await loadDevices();
+  }
 
   function applySnapshot(data) {
-    const toggle = document.getElementById('bt-power-toggle');
-    if (toggle) toggle.checked = data.power;
-
-    _paired   = data.paired || [];
-    _scanning = data.scanning || false;
-
-    _renderPaired();
-    _updateScanBtn();
+    applyStatus(data);
+    (data.paired || []).forEach(d => devices.set(d.address, d));
+    render();
   }
 
-  // ── Render: discovered devices ─────────────────────────────────────────────
-
-  function _renderDiscovered() {
-    const list = document.getElementById('bt-discovered-list');
-    if (!list) return;
-
-    if (!_discovered.length) {
-      list.innerHTML = '<span class="muted" style="font-size:0.8rem">Aucun appareil détecté</span>';
-      return;
-    }
-
-    list.innerHTML = _discovered.map(dev => `
-      <div class="bt-device" data-addr="${dev.address}">
-        <div class="bt-device__icon">${_icon(dev)}</div>
-        <div class="bt-device__info">
-          <div class="bt-device__name">${_esc(dev.name)}</div>
-          <div class="bt-device__addr">${dev.address} <span style="color:var(--clr-cyan)">${_rssiBar(dev.rssi)}</span></div>
-        </div>
-        <div class="bt-device__actions">
-          ${dev.paired
-            ? `<button class="bt-action bt-action--green" onclick="BT.connect('${dev.address}')">Connecter</button>`
-            : `<button class="bt-action bt-action--cyan"  onclick="BT.pair('${dev.address}')">Jumeler</button>`
-          }
-        </div>
-      </div>
-    `).join('');
-  }
-
-  // ── Render: paired devices ─────────────────────────────────────────────────
-
-  function _renderPaired() {
-    const list = document.getElementById('bt-paired-list');
-    if (!list) return;
-
-    if (!_paired.length) {
-      list.innerHTML = '<span class="muted" style="font-size:0.8rem">Aucun appareil jumelé</span>';
-      return;
-    }
-
-    list.innerHTML = _paired.map(dev => `
-      <div class="bt-device ${dev.connected ? 'connected' : ''}" data-addr="${dev.address}">
-        <div class="bt-device__icon">${_icon(dev)}</div>
-        <div class="bt-device__info">
-          <div class="bt-device__name">${_esc(dev.name)}</div>
-          <div class="bt-device__addr">
-            ${dev.address}
-            ${dev.connected
-              ? '<span class="text-green" style="margin-left:6px;font-size:0.7rem">● Connecté</span>'
-              : '<span class="muted"      style="margin-left:6px;font-size:0.7rem">○ Déconnecté</span>'}
-          </div>
-        </div>
-        <div class="bt-device__actions">
-          ${dev.connected
-            ? `<button class="bt-action bt-action--cyan" onclick="BT.selectForSend('${dev.address}','${_esc(dev.name)}')">Données</button>
-               <button class="bt-action bt-action--red"  onclick="BT.disconnect('${dev.address}')">Déconnecter</button>`
-            : `<button class="bt-action bt-action--green" onclick="BT.connect('${dev.address}')">Connecter</button>`
-          }
-          <button class="bt-action bt-action--red" onclick="BT.remove('${dev.address}')" title="Supprimer le jumelage">✕</button>
-        </div>
-      </div>
-    `).join('');
-  }
-
-  // ── Select device for data send ───────────────────────────────────────────
-
-  function selectForSend(address, name) {
-    _selectedTarget = address;
-    const lbl = document.getElementById('bt-send-target');
-    if (lbl) lbl.textContent = `Cible : ${name} (${address})`;
-    // Scroll to send area
-    document.getElementById('bt-send-input')?.focus();
-  }
-
-  // ── Helpers ────────────────────────────────────────────────────────────────
-
-  function _setStatus(msg) {
-    const el = document.getElementById('bt-status-text');
-    if (el) el.textContent = msg;
-  }
-
-  function _esc(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+  // [BTJ-08]
+  function bind(socket) {
+    socket.on('bt_status',          applyStatus);
+    socket.on('bt_device_found',    upsert);
+    socket.on('bt_device_update',   upsert);
+    socket.on('bt_device_removed',  () => loadDevices());
+    socket.on('bt_pair_result',     onResult('pair'));
+    socket.on('bt_connect_result',  onResult('connect'));
+    socket.on('bt_agent_request',   onAgentRequest);
+    socket.on('bt_agent_display',   onAgentDisplay);
+    socket.on('bt_agent_done',      onAgentDone);
   }
 
   return {
-    setPower, toggleScan, startScan, stopScan,
-    pair, connect, disconnect, remove,
-    sendData, loadPaired, selectForSend,
-    applySnapshot, onDeviceFound, onConnectionChange,
+    bind, open, applySnapshot, setPower, toggleScan,
+    pair, connect, disconnect, trust, remove,
+    agentAnswer, sendData, selectForSend,
   };
 })();
