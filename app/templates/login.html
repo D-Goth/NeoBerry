@@ -4,8 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NeoBerry v2 — Connexion</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;700&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fonts/fonts.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
 </head>
 <body>
@@ -52,18 +51,9 @@
         <button class="login-btn" type="submit">Se connecter</button>
       </form>
 
-      <div class="login-mode-badge" id="auth-mode">
-        <!-- Filled by JS -->
-      </div>
+      {% if dev_hint %}<div class="login-mode-badge">{{ dev_hint }}</div>{% endif %}
     </div>
   </main>
 
-  <script>
-    // Show dev mode hint if PAM is unavailable
-    fetch("/api/system/info").catch(() => {
-      document.getElementById("auth-mode").textContent =
-        "Mode dev · admin / neoberry";
-    });
-  </script>
 </body>
 </html>

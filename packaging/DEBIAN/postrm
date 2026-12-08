@@ -1,0 +1,14 @@
+#!/bin/sh
+# [PKG-08]
+set -e
+if [ "$1" = purge ]; then
+    rm -rf /etc/neoberry /var/lib/neoberry
+    getent passwd neoberry >/dev/null && deluser --system --quiet neoberry || true
+    getent group neoberry-users >/dev/null && delgroup --system --quiet neoberry-users || true
+    if [ -e /usr/share/debconf/confmodule ]; then
+        . /usr/share/debconf/confmodule
+        db_purge || true
+    fi
+fi
+[ -d /run/systemd/system ] && systemctl daemon-reload >/dev/null 2>&1 || true
+exit 0

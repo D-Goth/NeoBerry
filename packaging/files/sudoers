@@ -1,0 +1,5 @@
+# [PKG-02]
+neoberry ALL=(root) NOPASSWD: /usr/sbin/reboot, /usr/sbin/shutdown -h now
+neoberry ALL=(root) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get upgrade -y
+neoberry ALL=(root) NOPASSWD: /usr/sbin/rfkill unblock bluetooth
+neoberry ALL=(root) NOPASSWD: /usr/bin/systemctl restart neoberry, /usr/bin/systemctl enable neoberry, /usr/bin/systemctl disable neoberry

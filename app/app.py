@@ -8,7 +8,7 @@ from flask import Flask, render_template, redirect, url_for, request, jsonify
 from flask_login import LoginManager, login_required, current_user
 from flask_socketio import SocketIO, emit, join_room
 
-from core.auth    import User, pam_authenticate
+from core.auth    import User, pam_authenticate, dev_hint
 from core.gpio    import GPIOManager
 from core.system  import SystemMonitor
 from core.network import NetworkMonitor
@@ -53,8 +53,8 @@ def login():
             from flask_login import login_user
             login_user(user)
             return redirect(url_for("dashboard"))
-        return render_template("login.html", error=err)
-    return render_template("login.html")
+        return render_template("login.html", error=err, dev_hint=dev_hint())
+    return render_template("login.html", dev_hint=dev_hint())
 
 @app.route("/logout")
 @login_required
@@ -157,18 +157,32 @@ def bt_devices():           return jsonify({"devices": bt.list_devices()})
 
 # ── Système ──────────────────────────────────────────────────────────────────
 
+# [SYS-01]
+SERVICE_NAME = os.environ.get("NEOBERRY_SERVICE", "neoberry")
+
+def _sudo(*cmd, timeout=15):
+    import subprocess
+    try:
+        r = subprocess.run(["sudo", "-n", *cmd], capture_output=True, text=True, timeout=timeout)
+        if r.returncode != 0:
+            log.error("sudo %s : %s", " ".join(cmd), r.stderr.strip())
+        return r.returncode == 0, r.stderr.strip()
+    except Exception as exc:
+        log.error("sudo %s : %s", " ".join(cmd), exc)
+        return False, str(exc)
+
 @app.route("/api/system/reboot",   methods=["POST"])
 @login_required
 def sys_reboot():
     log.warning("Reboot par %s", current_user.id)
-    threading.Timer(1.0, lambda: os.system("sudo reboot")).start()
+    threading.Timer(1.0, lambda: _sudo("/usr/sbin/reboot")).start()
     return jsonify({"ok": True, "message": "Redémarrage…"})
 
 @app.route("/api/system/shutdown", methods=["POST"])
 @login_required
 def sys_shutdown():
     log.warning("Shutdown par %s", current_user.id)
-    threading.Timer(1.0, lambda: os.system("sudo shutdown -h now")).start()
+    threading.Timer(1.0, lambda: _sudo("/usr/sbin/shutdown", "-h", "now")).start()
     return jsonify({"ok": True, "message": "Extinction…"})
 
 @app.route("/api/system/update", methods=["POST"])
@@ -176,7 +190,9 @@ def sys_shutdown():
 def sys_update():
     log.info("Update demandé par %s", current_user.id)
     def _run():
-        os.system("sudo apt-get update -qq && sudo apt-get upgrade -y -qq")
+        ok, _ = _sudo("/usr/bin/apt-get", "update", timeout=600)
+        if ok:
+            _sudo("/usr/bin/apt-get", "upgrade", "-y", timeout=3600)
     threading.Thread(target=_run, daemon=True).start()
     return jsonify({"ok": True, "message": "Mise à jour lancée en arrière-plan…"})
 
@@ -184,7 +200,7 @@ def sys_update():
 @login_required
 def sys_restart():
     log.info("Restart NeoBerry par %s", current_user.id)
-    threading.Timer(1.0, lambda: os.execv(__file__, ['python'] + [__file__])).start()
+    threading.Timer(1.0, lambda: _sudo("/usr/bin/systemctl", "restart", SERVICE_NAME)).start()
     return jsonify({"ok": True, "message": "NeoBerry redémarre…"})
 
 @app.route("/api/system/info", methods=["GET"])
@@ -207,7 +223,7 @@ def sys_autostart_status():
     import subprocess
     try:
         result = subprocess.run(
-            ["systemctl", "is-enabled", "neoberry"],
+            ["systemctl", "is-enabled", SERVICE_NAME],
             capture_output=True, text=True, timeout=3
         )
         enabled = result.stdout.strip() == "enabled"
@@ -218,15 +234,12 @@ def sys_autostart_status():
 @app.route("/api/system/autostart", methods=["POST"])
 @login_required
 def sys_autostart_set():
-    import subprocess
     enable = bool(request.get_json(force=True).get("enable", True))
     action = "enable" if enable else "disable"
-    try:
-        subprocess.run(["sudo", "systemctl", action, "neoberry"],
-                       check=True, timeout=5)
+    ok, err = _sudo("/usr/bin/systemctl", action, SERVICE_NAME)
+    if ok:
         return jsonify({"ok": True, "enabled": enable})
-    except Exception as e:
-        return jsonify({"ok": False, "error": str(e)})
+    return jsonify({"ok": False, "error": err or "Commande refusée"})
 
 @app.route("/api/battery",   methods=["GET"])
 @login_required

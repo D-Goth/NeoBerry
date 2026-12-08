@@ -10,7 +10,7 @@ Procédure générale : skill `procedure-black-lab`. Ce fichier ajoute les conve
 
 ## Conventions
 - Pas de commentaires explicatifs dans le nouveau code : codes `[MOD-NN]` documentés dans `docs/REFERENCES.md`.
-- Préfixes utilisés : `BTH` (Bluetooth serveur), `BTJ` (Bluetooth interface), `PKG` (empaquetage Debian).
+- Préfixes utilisés : `BTH` (Bluetooth serveur), `BTJ` (Bluetooth interface), `AUT` (authentification), `SYS` (actions système et WebSocket, app.py), `APP` (app.js), `PKG` (empaquetage Debian).
 - Textes affichés aux utilisateurs : vouvoiement.
 - Chaque module matériel garde un mode simulation pour tourner hors Raspberry Pi.
 

@@ -1,0 +1,16 @@
+#!/bin/sh
+# [PKG-05]
+set -e
+. /usr/share/debconf/confmodule
+
+db_get neoberry/admin_user
+if [ -z "$RET" ]; then
+    guess="${SUDO_USER:-}"
+    [ -n "$guess" ] && [ "$guess" != root ] || guess=$(getent passwd 1000 | cut -d: -f1)
+    [ -n "$guess" ] && db_set neoberry/admin_user "$guess"
+fi
+
+db_input high neoberry/admin_user || true
+db_input high neoberry/autostart || true
+db_input medium neoberry/port || true
+db_go || true

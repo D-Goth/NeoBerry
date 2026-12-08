@@ -1,0 +1,38 @@
+#!/bin/sh
+# [PKG-04]
+set -e
+svc=neoberry
+root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
+url() {
+    bind=$(sed -n 's/^NEOBERRY_BIND=//p' /etc/neoberry/neoberry.env 2>/dev/null)
+    port=${bind##*:}
+    ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "http://${ip:-localhost}:${port:-5000}"
+}
+case "${1:-}" in
+    start)    root systemctl start "$svc" && echo "NeoBerry démarré : $(url)" ;;
+    stop)     root systemctl stop "$svc" && echo "NeoBerry arrêté" ;;
+    restart)  root systemctl restart "$svc" && echo "NeoBerry redémarré : $(url)" ;;
+    status)   systemctl status "$svc" --no-pager -l || true ;;
+    logs)     root journalctl -u "$svc" -f --no-pager ;;
+    enable)   root systemctl enable "$svc" && echo "Démarrage automatique activé" ;;
+    disable)  root systemctl disable "$svc" && echo "Démarrage automatique désactivé" ;;
+    url)      url ;;
+    version)  cat /usr/lib/neoberry/VERSION ;;
+    adduser)
+        [ -n "${2:-}" ] || { echo "Usage : neoberry adduser <utilisateur>" >&2; exit 1; }
+        root adduser "$2" neoberry-users && echo "$2 peut maintenant se connecter à NeoBerry" ;;
+    *)
+        cat <<USAGE
+Usage : neoberry <commande>
+
+  start | stop | restart   Gérer le service
+  status                   État du service
+  logs                     Journaux en direct
+  enable | disable         Démarrage automatique au boot
+  adduser <utilisateur>    Autoriser un compte Linux à se connecter
+  url                      Adresse de l'interface
+  version                  Version installée
+USAGE
+        ;;
+esac

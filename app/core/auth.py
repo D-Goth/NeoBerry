@@ -21,6 +21,11 @@ except Exception:
     log.warning("PAM not available — using dev auth (user: admin / pass: neoberry)")
 
 # In dev mode, accepted credentials (change via env vars)
+# [AUT-01]
+_PRODUCTION = os.environ.get("NEOBERRY_ENV", "") == "production"
+_PAM_SERVICE = os.environ.get("NEOBERRY_PAM_SERVICE", "login")
+_ALLOWED_GROUP = os.environ.get("NEOBERRY_GROUP", "").strip()
+
 _DEV_USER = os.environ.get("NEOBERRY_DEV_USER", "admin")
 _DEV_PASS = os.environ.get("NEOBERRY_DEV_PASS", "neoberry")
 
@@ -41,14 +46,42 @@ def pam_authenticate(username: str, password: str) -> tuple["User | None", "str 
         return None, "Mot de passe requis"
 
     if _HAS_PAM:
-        if _PAM.authenticate(username, password, service="login"):
+        if not _in_allowed_group(username):
+            log.warning("Connexion refusée (hors groupe %s) : %s", _ALLOWED_GROUP, username)
+            return None, "Identifiants invalides"
+        if _PAM.authenticate(username, password, service=_PAM_SERVICE):
             log.info("PAM auth success: %s", username)
             return User(username), None
         log.warning("PAM auth failed: %s", username)
         return None, "Identifiants invalides"
 
-    # Dev mode fallback
+    if _PRODUCTION:
+        log.error("PAM indisponible en production : connexion refusée")
+        return None, "Authentification indisponible (PAM absent)"
+
     if username == _DEV_USER and password == _DEV_PASS:
         log.info("[DEV] Auth success: %s", username)
         return User(username), None
-    return None, "Identifiants invalides (mode dev : admin / neoberry)"
+    return None, "Identifiants invalides"
+
+
+# [AUT-02]
+def _in_allowed_group(username: str) -> bool:
+    if not _ALLOWED_GROUP:
+        return True
+    import grp
+    import pwd
+    try:
+        group = grp.getgrnam(_ALLOWED_GROUP)
+        if username in group.gr_mem:
+            return True
+        return pwd.getpwnam(username).pw_gid == group.gr_gid
+    except KeyError:
+        return False
+
+
+# [AUT-03]
+def dev_hint() -> str | None:
+    if _HAS_PAM or _PRODUCTION:
+        return None
+    return f"Mode développement · {_DEV_USER} / {_DEV_PASS}"

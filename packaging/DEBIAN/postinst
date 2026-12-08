@@ -1,0 +1,80 @@
+#!/bin/sh
+# [PKG-06]
+set -e
+. /usr/share/debconf/confmodule
+
+ENV_FILE=/etc/neoberry/neoberry.env
+LEGACY_UNIT=/etc/systemd/system/neoberry.service
+
+if [ "$1" = configure ]; then
+    if ! getent passwd neoberry >/dev/null; then
+        adduser --system --group --home /var/lib/neoberry --no-create-home \
+                --gecos "NeoBerry" neoberry >/dev/null
+    fi
+    mkdir -p /var/lib/neoberry
+    chown neoberry:neoberry /var/lib/neoberry
+
+    for g in gpio bluetooth i2c spi dialout video shadow; do
+        getent group "$g" >/dev/null && adduser --quiet neoberry "$g" || true
+    done
+
+    getent group neoberry-users >/dev/null || addgroup --system neoberry-users >/dev/null
+
+    db_get neoberry/admin_user
+    if [ -n "$RET" ] && getent passwd "$RET" >/dev/null; then
+        adduser --quiet "$RET" neoberry-users || true
+    fi
+
+    db_get neoberry/port
+    port=$(printf '%s' "$RET" | tr -cd '0-9')
+    [ -n "$port" ] || port=5000
+
+    mkdir -p /etc/neoberry
+    if [ ! -f "$ENV_FILE" ]; then
+        secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        umask 077
+        cat > "$ENV_FILE" <<ENV
+NEOBERRY_SECRET=$secret
+NEOBERRY_ENV=production
+NEOBERRY_BIND=0.0.0.0:$port
+NEOBERRY_PAM_SERVICE=neoberry
+NEOBERRY_GROUP=neoberry-users
+ENV
+    fi
+    chown root:neoberry "$ENV_FILE"
+    chmod 0640 "$ENV_FILE"
+
+    chmod 0440 /etc/sudoers.d/neoberry-service
+    if ! visudo -cf /etc/sudoers.d/neoberry-service >/dev/null; then
+        echo "neoberry : fichier sudoers invalide, désactivé" >&2
+        mv /etc/sudoers.d/neoberry-service /etc/sudoers.d/neoberry-service.invalid
+    fi
+
+    if [ -f "$LEGACY_UNIT" ] && grep -q "venv/bin/gunicorn" "$LEGACY_UNIT"; then
+        mv "$LEGACY_UNIT" "$LEGACY_UNIT.pre-deb"
+        echo "neoberry : ancien service (install_neoberry.sh) mis de côté : $LEGACY_UNIT.pre-deb" >&2
+    fi
+    if [ -f /etc/sudoers.d/neoberry ]; then
+        echo "neoberry : /etc/sudoers.d/neoberry (ancienne installation) est toujours présent." >&2
+        echo "           Il n'est plus utilisé : vous pouvez le supprimer après vérification." >&2
+    fi
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -z "${2:-}" ]; then
+            db_get neoberry/autostart
+            if [ "$RET" = true ]; then
+                systemctl enable neoberry >/dev/null 2>&1 || true
+                systemctl start neoberry || true
+            fi
+        else
+            systemctl try-restart neoberry || true
+        fi
+    fi
+
+    ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    echo "NeoBerry est installé : http://${ip:-localhost}:$port" >&2
+fi
+
+db_stop || true
+exit 0

@@ -454,3 +454,104 @@ function safe(fn) {
   };
 }
 ```
+
+## AUT-01
+
+**Fichier :** `app/core/auth.py`
+
+Réglages d'authentification lus dans l'environnement : mode production (désactive le fallback dev), service PAM utilisé, groupe autorisé.
+
+```python
+_PRODUCTION = os.environ.get("NEOBERRY_ENV", "") == "production"
+_PAM_SERVICE = os.environ.get("NEOBERRY_PAM_SERVICE", "login")
+_ALLOWED_GROUP = os.environ.get("NEOBERRY_GROUP", "").strip()
+```
+
+## AUT-02
+
+**Fichier :** `app/core/auth.py`
+
+Vérifie que le compte appartient au groupe autorisé (membre secondaire ou groupe principal). Sans groupe configuré, tout compte valide est accepté.
+
+```python
+def _in_allowed_group(username: str) -> bool:
+    if not _ALLOWED_GROUP:
+        return True
+```
+
+## AUT-03
+
+**Fichier :** `app/core/auth.py`
+
+Texte d'aide « Mode développement » affiché sur la page de connexion, seulement si PAM est absent et hors production.
+
+```python
+def dev_hint() -> str | None:
+    if _HAS_PAM or _PRODUCTION:
+        return None
+```
+
+## SYS-01
+
+**Fichier :** `app/app.py`
+
+Exécute une commande root via `sudo -n` avec un chemin absolu, pour correspondre exactement aux règles du fichier sudoers. Retourne le succès et le message d'erreur.
+
+```python
+def _sudo(*cmd, timeout=15):
+    r = subprocess.run(["sudo", "-n", *cmd], capture_output=True, text=True, timeout=timeout)
+```
+
+## PKG-01
+
+**Fichier :** `packaging/files/neoberry.service`
+
+Service systemd du paquet : utilisateur `neoberry`, configuration `/etc/neoberry/neoberry.env`, Gunicorn en worker `gthread`, `/home` inaccessible et `/tmp` privé.
+
+## PKG-02
+
+**Fichier :** `packaging/files/sudoers` → `/etc/sudoers.d/neoberry-service`
+
+Liste fermée des commandes root autorisées au service : redémarrage, arrêt, mise à jour apt, déblocage rfkill, gestion de son propre service.
+
+## PKG-03
+
+**Fichier :** `packaging/files/pam` → `/etc/pam.d/neoberry`
+
+Service PAM dédié : authentification et validité du compte uniquement (pas de session ni de message du jour comme avec `login`).
+
+## PKG-04
+
+**Fichier :** `packaging/files/neoberry` → `/usr/bin/neoberry`
+
+Commande d'administration : start, stop, restart, status, logs, enable, disable, adduser, url, version.
+
+## PKG-05
+
+**Fichier :** `packaging/DEBIAN/config`
+
+Questions debconf : compte autorisé (proposé : l'utilisateur qui lance `sudo apt`, sinon l'UID 1000), démarrage automatique, port.
+
+## PKG-06
+
+**Fichier :** `packaging/DEBIAN/postinst`
+
+Configuration à l'installation : utilisateur système et groupes matériels, groupe `neoberry-users`, fichier de configuration créé une seule fois, vérification du sudoers, mise de côté de l'ancien service, démarrage automatique appliqué à la première installation seulement.
+
+## PKG-07
+
+**Fichier :** `packaging/DEBIAN/prerm`
+
+Arrête et désactive le service à la désinstallation.
+
+## PKG-08
+
+**Fichier :** `packaging/DEBIAN/postrm`
+
+À la purge : supprime la configuration, l'utilisateur `neoberry`, le groupe `neoberry-users` et les réponses debconf.
+
+## PKG-09
+
+**Fichier :** `packaging/build-deb.sh`
+
+Assemble l'arborescence du paquet et construit `dist/neoberry_<VERSION>_all.deb` avec `dpkg-deb`.

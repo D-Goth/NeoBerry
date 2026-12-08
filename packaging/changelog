@@ -1,0 +1,10 @@
+neoberry (2.1.0) stable; urgency=medium
+
+  * Premier paquet Debian.
+  * Module Bluetooth réécrit : agent de jumelage, rfkill, résultats asynchrones.
+  * Service dédié (utilisateur neoberry), PAM via /etc/pam.d/neoberry,
+    connexion réservée au groupe neoberry-users.
+  * WebSocket réservé aux sessions connectées.
+  * Bibliothèques et polices embarquées : plus aucune ressource externe.
+
+ -- D-Goth <34000182+D-Goth@users.noreply.github.com>  Tue, 08 Dec 2026 02:00:00 +0100
