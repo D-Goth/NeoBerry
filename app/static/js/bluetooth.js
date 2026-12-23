@@ -228,16 +228,16 @@ const BT = (() => {
     const btns = [];
     const m = esc(d.address);
     if (!d.paired) {
-      btns.push(`<button class="bt-action bt-action--blue" onclick="BT.pair('${m}')">Jumeler</button>`);
+      btns.push(`<button class="bt-action bt-action--blue" data-action="bt-pair" data-mac="${m}">Jumeler</button>`);
     } else if (d.connected) {
-      btns.push(`<button class="bt-action bt-action--blue" onclick="BT.selectForSend('${m}')">Données</button>`);
-      btns.push(`<button class="bt-action bt-action--red" onclick="BT.disconnect('${m}')">Déconnecter</button>`);
+      btns.push(`<button class="bt-action bt-action--blue" data-action="bt-select" data-mac="${m}">Données</button>`);
+      btns.push(`<button class="bt-action bt-action--red" data-action="bt-disconnect" data-mac="${m}">Déconnecter</button>`);
     } else {
-      btns.push(`<button class="bt-action bt-action--green" onclick="BT.connect('${m}')">Connecter</button>`);
+      btns.push(`<button class="bt-action bt-action--green" data-action="bt-connect" data-mac="${m}">Connecter</button>`);
     }
     if (d.paired) {
-      btns.push(`<button class="bt-action" title="${d.trusted ? 'Retirer l’approbation' : 'Approuver (reconnexion auto)'}" onclick="BT.trust('${m}', ${!d.trusted})">${d.trusted ? '★' : '☆'}</button>`);
-      btns.push(`<button class="bt-action bt-action--red" title="Oublier l’appareil" onclick="BT.remove('${m}')">✕</button>`);
+      btns.push(`<button class="bt-action" title="${d.trusted ? 'Retirer l’approbation' : 'Approuver (reconnexion auto)'}" data-action="bt-trust" data-mac="${m}" data-arg="${d.trusted ? 'off' : 'on'}">${d.trusted ? '★' : '☆'}</button>`);
+      btns.push(`<button class="bt-action bt-action--red" title="Oublier l’appareil" data-action="bt-remove" data-mac="${m}">✕</button>`);
     }
     const state = d.paired
       ? (d.connected ? '<span class="text-green">● Connecté</span>' : '<span class="muted">○ Déconnecté</span>')

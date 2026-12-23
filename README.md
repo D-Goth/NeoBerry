@@ -192,7 +192,7 @@ En développement (sans paquet), `bash run_neoberry.sh --dev` reste disponible.
 - Service exécuté par un utilisateur système dédié `neoberry`, jamais par root
 - Actions root limitées à une liste fermée de commandes (`/etc/sudoers.d/neoberry-service`)
 - WebSocket et API réservés aux sessions connectées
-- Jeton CSRF sur toutes les actions, en-têtes de sécurité (CSP, X-Frame-Options…), cookies `HttpOnly` / `SameSite`
+- Jeton CSRF sur toutes les actions, en-têtes de sécurité (CSP stricte sans script en ligne, X-Frame-Options…), cookies `HttpOnly` / `SameSite`
 - Blocage de 5 minutes après 5 échecs de connexion depuis une même adresse
 - HTTPS en une commande : `sudo neoberry https` (certificat auto-signé)
 - Aucune ressource externe : bibliothèques JS et polices embarquées (fonctionne hors ligne)

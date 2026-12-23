@@ -19,6 +19,7 @@ Procédure générale : skill `procedure-black-lab`. Ce fichier ajoute les conve
 
 ## Sécurité
 - Toute route `/api/*` et tout événement WebSocket exigent une session (`login_required` / `current_user.is_authenticated`).
+- Aucun `onclick`/`onchange` ni `<script>` en ligne : boutons en `data-action`, gérés par `app.js` (CSP `script-src 'self'`).
 - Toute requête POST porte le jeton CSRF (en-tête `X-CSRF-Token`, ajouté automatiquement par `fetch` côté client).
 - Adresses MAC et paramètres validés à l'entrée des routes.
 - Les actions root passent uniquement par des commandes listées dans le fichier sudoers.

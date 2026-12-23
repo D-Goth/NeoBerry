@@ -980,7 +980,7 @@ def csrf_token() -> str:
 
 **Fichier :** `app/core/security.py`
 
-En-têtes de sécurité : CSP limitée à l'origine du Pi, interdiction d'affichage en cadre, nosniff, Referrer-Policy, Permissions-Policy, HSTS en HTTPS. « unsafe-inline » reste nécessaire tant que les templates utilisent des onclick.
+En-têtes de sécurité : CSP limitée à l'origine du Pi, interdiction d'affichage en cadre, nosniff, Referrer-Policy, Permissions-Policy, HSTS en HTTPS. Les scripts sont limités aux fichiers du Pi (`script-src 'self'`) : aucun script ni gestionnaire d'événement en ligne n'est exécuté, ce qui bloque l'essentiel des attaques XSS. `style-src` garde `'unsafe-inline'` pour les attributs `style` des widgets.
 
 ```python
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -1188,4 +1188,20 @@ threads = int(os.environ.get("NEOBERRY_THREADS", "8"))
 timeout = 120
 loglevel = "warning"
 chdir = "/usr/lib/neoberry/app"
+```
+
+## APP-04
+
+**Fichier :** `app/static/js/app.js`
+
+Gestionnaire d'événements unique pour toute l'interface : les boutons portent un attribut `data-action` (et `data-arg` / `data-mac`) au lieu d'un `onclick`, ce qui permet une CSP sans `'unsafe-inline'`. Gère aussi la fermeture de la fenêtre Bluetooth par clic à l'extérieur ou touche Échap.
+
+```javascript
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-action]');
+  if (el && clicks[el.dataset.action]) {
+    e.preventDefault();
+    clicks[el.dataset.action](el);
+    return;
+  }
 ```

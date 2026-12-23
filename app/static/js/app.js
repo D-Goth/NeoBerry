@@ -242,5 +242,44 @@ const App = (() => {
   return { sysAction, resetLayout, setAutostart, showToast, updateNetBadge, api, getSocket };
 })();
 
+// [APP-04]
+(() => {
+  const clicks = {
+    'bt-open':       () => openBluetooth(),
+    'bt-close':      () => closeBluetooth(),
+    'sys':           el => App.sysAction(el.dataset.arg),
+    'layout-reset':  () => App.resetLayout(),
+    'bt-agent':      el => BT.agentAnswer(el.dataset.arg === 'accept'),
+    'bt-scan':       () => BT.toggleScan(),
+    'bt-send':       () => BT.sendData(),
+    'bt-pair':       el => BT.pair(el.dataset.mac),
+    'bt-connect':    el => BT.connect(el.dataset.mac),
+    'bt-disconnect': el => BT.disconnect(el.dataset.mac),
+    'bt-select':     el => BT.selectForSend(el.dataset.mac),
+    'bt-trust':      el => BT.trust(el.dataset.mac, el.dataset.arg === 'on'),
+    'bt-remove':     el => BT.remove(el.dataset.mac),
+  };
+  const changes = {
+    'autostart': el => App.setAutostart(el.checked),
+    'bt-power':  el => BT.setPower(el.checked),
+  };
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-action]');
+    if (el && clicks[el.dataset.action]) {
+      e.preventDefault();
+      clicks[el.dataset.action](el);
+      return;
+    }
+    if (e.target.id === 'bt-modal-overlay') closeBluetooth();
+  });
+  document.addEventListener('change', e => {
+    const el = e.target.closest('[data-action]');
+    if (el && changes[el.dataset.action]) changes[el.dataset.action](el);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeBluetooth();
+  });
+})();
+
 function openBluetooth()    { document.getElementById('bt-modal-overlay').classList.add('open'); BT.open(); }
 function closeBluetooth(e)  { if (!e || e.target === document.getElementById('bt-modal-overlay')) document.getElementById('bt-modal-overlay').classList.remove('open'); }

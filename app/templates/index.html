@@ -47,7 +47,7 @@
 
   <span class="muted mono" style="font-size:.8rem">{{ username }}</span>
 
-  <button class="topbar__btn" onclick="openBluetooth()">
+  <button class="topbar__btn" data-action="bt-open">
     ⎆ Bluetooth
   </button>
   <form method="POST" action="{{ url_for('logout') }}" class="topbar__logout">
@@ -150,23 +150,23 @@
         </div>
         <div class="widget__body">
           <div class="ctrl-grid">
-            <button class="ctrl-btn ctrl-btn--update"   onclick="App.sysAction('update')"><span class="ctrl-btn__dot"></span>Update RPi</button>
-            <button class="ctrl-btn ctrl-btn--reboot"   onclick="App.sysAction('reboot')"><span class="ctrl-btn__dot"></span>Reboot RPi</button>
-            <button class="ctrl-btn ctrl-btn--shutdown" onclick="App.sysAction('shutdown')"><span class="ctrl-btn__dot"></span>Shutdown RPi</button>
-            <button class="ctrl-btn ctrl-btn--restart"  onclick="App.sysAction('restart')"><span class="ctrl-btn__dot"></span>Restart NeoBerry</button>
+            <button class="ctrl-btn ctrl-btn--update"   data-action="sys" data-arg="update"><span class="ctrl-btn__dot"></span>Update RPi</button>
+            <button class="ctrl-btn ctrl-btn--reboot"   data-action="sys" data-arg="reboot"><span class="ctrl-btn__dot"></span>Reboot RPi</button>
+            <button class="ctrl-btn ctrl-btn--shutdown" data-action="sys" data-arg="shutdown"><span class="ctrl-btn__dot"></span>Shutdown RPi</button>
+            <button class="ctrl-btn ctrl-btn--restart"  data-action="sys" data-arg="restart"><span class="ctrl-btn__dot"></span>Restart NeoBerry</button>
             <a class="ctrl-btn ctrl-btn--rainbow" href="https://github.com/D-Goth/NeoBerry" target="_blank">⤴ GitHub</a>
             <a class="ctrl-btn ctrl-btn--rainbow" href="https://www.black-lab.fr" target="_blank">⤴ Black-Lab.fr</a>
             <!-- Autostart toggle -->
             <div class="ctrl-autostart" id="ctrl-autostart">
               <label class="toggle" title="Démarrage automatique au boot">
-                <input type="checkbox" id="autostart-toggle" onchange="App.setAutostart(this.checked)">
+                <input type="checkbox" id="autostart-toggle" data-action="autostart">
                 <div class="toggle__track"></div>
                 <div class="toggle__thumb"></div>
               </label>
               <span class="ctrl-autostart__label">Démarrage auto au boot</span>
               <span class="ctrl-autostart__status" id="autostart-status"></span>
             </div>
-            <button class="ctrl-btn" onclick="App.resetLayout()" style="font-size:.72rem;color:var(--txt-3);border-color:transparent;background:transparent;">⊞ Reset layout</button>
+            <button class="ctrl-btn" data-action="layout-reset" style="font-size:.72rem;color:var(--txt-3);border-color:transparent;background:transparent;">⊞ Reset layout</button>
           </div>
         </div>
       </div></div>
@@ -176,7 +176,7 @@
 </main>
 
 <!-- ── Modal Bluetooth ──────────────────────────────────────────────────── -->
-<div class="modal-overlay" id="bt-modal-overlay" onclick="closeBluetooth(event)">
+<div class="modal-overlay" id="bt-modal-overlay">
   <div class="modal" id="bt-modal">
     <div class="modal__header">
       <div class="widget__icon">⎆</div>
@@ -184,12 +184,12 @@
       <div class="flex items-center gap-8" style="margin-left:auto;margin-right:10px;">
         <span class="muted" style="font-size:.78rem">Activé</span>
         <label class="toggle">
-          <input type="checkbox" id="bt-power-toggle" onchange="BT.setPower(this.checked)">
+          <input type="checkbox" id="bt-power-toggle" data-action="bt-power">
           <div class="toggle__track"></div>
           <div class="toggle__thumb"></div>
         </label>
       </div>
-      <button class="modal__close" onclick="closeBluetooth()">✕</button>
+      <button class="modal__close" data-action="bt-close">✕</button>
     </div>
     <div class="bt-issue" id="bt-issue" hidden>
       <span class="bt-issue__text" id="bt-issue-text"></span>
@@ -200,15 +200,15 @@
       <div class="bt-agent__code" id="bt-agent-code"></div>
       <input class="bt-input bt-agent__input" id="bt-agent-input" maxlength="16" autocomplete="off" hidden>
       <div class="bt-agent__actions">
-        <button class="bt-action bt-action--red" onclick="BT.agentAnswer(false)">Refuser</button>
-        <button class="bt-action bt-action--green" onclick="BT.agentAnswer(true)">Accepter</button>
+        <button class="bt-action bt-action--red" data-action="bt-agent" data-arg="refuse">Refuser</button>
+        <button class="bt-action bt-action--green" data-action="bt-agent" data-arg="accept">Accepter</button>
       </div>
     </div>
     <div class="modal__body">
       <div class="modal__pane">
         <div class="flex items-center gap-8">
           <span class="modal__pane-title" style="flex:1">Appareils détectés</span>
-          <button class="bt-action bt-action--blue" id="bt-scan-btn" onclick="BT.toggleScan()">Démarrer le scan</button>
+          <button class="bt-action bt-action--blue" id="bt-scan-btn" data-action="bt-scan">Démarrer le scan</button>
         </div>
         <div id="bt-discovered-list"></div>
       </div>
@@ -223,7 +223,7 @@
           <div class="flex items-center gap-8" style="justify-content:flex-end">
             <label class="muted" style="font-size:.72rem" for="bt-send-channel">Canal RFCOMM</label>
             <input class="bt-input bt-channel" id="bt-send-channel" type="number" min="1" max="30" value="1">
-            <button class="ctrl-btn ctrl-btn--bt" onclick="BT.sendData()">Envoyer ↗</button>
+            <button class="ctrl-btn ctrl-btn--bt" data-action="bt-send">Envoyer ↗</button>
           </div>
         </div>
         <div id="bt-send-log" style="font-family:var(--mono);font-size:.7rem;color:var(--txt-3);max-height:70px;overflow-y:auto;"></div>
