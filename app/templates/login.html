@@ -21,6 +21,7 @@
       {% endif %}
 
       <form method="POST" action="{{ url_for('login') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="login-field">
           <label class="login-field__label" for="username">Nom d'utilisateur</label>
           <input

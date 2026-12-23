@@ -22,6 +22,9 @@ class NetworkMonitor:
         self._last_bytes_sent = 0
         self._last_bytes_recv = 0
         self._last_time = time.time()
+        self._net_at = 0.0
+        self._net_ok = False
+        self._ssid_cache = {}
         if _HAS_PSUTIL:
             c = psutil.net_io_counters()
             self._last_bytes_sent = c.bytes_sent
@@ -65,17 +68,62 @@ class NetworkMonitor:
             })
         return result
 
+    # [NET-01]
     def internet_reachable(self, host: str = "1.1.1.1", port: int = 53) -> bool:
+        now = time.time()
+        if now - self._net_at < 30:
+            return self._net_ok
         try:
-            socket.setdefaulttimeout(1)
-            socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect((host, port))
-            return True
+            with socket.create_connection((host, port), timeout=1):
+                self._net_ok = True
+        except OSError:
+            self._net_ok = False
+        self._net_at = now
+        return self._net_ok
+
+    # [NET-02]
+    def wifi(self) -> list[dict]:
+        out = []
+        try:
+            lines = open("/proc/net/wireless").read().splitlines()[2:]
+        except OSError:
+            return out
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            iface = parts[0].rstrip(":")
+            try:
+                level = int(float(parts[3].rstrip(".")))
+            except ValueError:
+                level = None
+            if level is not None and level > 0:
+                level -= 256
+            out.append({"name": iface, "dbm": level, "ssid": self._ssid(iface)})
+        return out
+
+    def _ssid(self, iface: str) -> str | None:
+        now = time.time()
+        cached = self._ssid_cache.get(iface)
+        if cached and now - cached[1] < 60:
+            return cached[0]
+        ssid = None
+        try:
+            import subprocess
+            r = subprocess.run(["iw", "dev", iface, "link"], capture_output=True, text=True, timeout=2)
+            for line in r.stdout.splitlines():
+                line = line.strip()
+                if line.startswith("SSID:"):
+                    ssid = line[5:].strip()
         except Exception:
-            return False
+            pass
+        self._ssid_cache[iface] = (ssid, now)
+        return ssid
 
     def snapshot(self) -> dict:
         return {
             "bandwidth":  self.bandwidth(),
             "interfaces": self.interfaces(),
             "internet":   self.internet_reachable(),
+            "wifi":       self.wifi(),
         }

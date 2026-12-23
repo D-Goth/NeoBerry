@@ -15,12 +15,26 @@ from core.network import NetworkMonitor
 from core.storage import StorageMonitor
 from core.battery import BatteryMonitor
 from core.bluetooth import BluetoothManager, valid_mac
+from core.security import LoginThrottle, check_csrf, csrf_token, security_headers
+from core.settings import Settings
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(name)s  %(message)s")
 log = logging.getLogger("neoberry")
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("NEOBERRY_SECRET", os.urandom(32))
+# [SYS-04]
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(os.environ.get("NEOBERRY_CERT")),
+    PERMANENT_SESSION_LIFETIME=12 * 3600,
+)
+app.before_request(check_csrf)
+app.after_request(security_headers)
+app.jinja_env.globals["csrf_token"] = csrf_token
+throttle = LoginThrottle()
+settings = Settings()
 
 # ── IMPORTANT: threading, pas eventlet ──────────────────────────────────────
 socketio = SocketIO(app, async_mode="threading", manage_session=False,
@@ -47,21 +61,42 @@ def load_user(uid): return User(uid)
 @app.route("/login", methods=["GET","POST"])
 def login():
     if request.method == "POST":
-        user, err = pam_authenticate(request.form.get("username","").strip(),
-                                     request.form.get("password",""))
+        username = request.form.get("username", "").strip()[:64]
+        ip = request.remote_addr or "?"
+        wait = throttle.blocked(ip, username)
+        if wait:
+            log.warning("Connexion bloquée (trop d'essais) : %s depuis %s", username, ip)
+            return render_template("login.html", dev_hint=dev_hint(),
+                                   error=f"Trop de tentatives. Réessayez dans {wait // 60 + 1} min."), 429
+        user, err = pam_authenticate(username, request.form.get("password", ""))
         if user:
+            from flask import session
             from flask_login import login_user
+            throttle.success(ip, username)
+            session.clear()
             login_user(user)
+            session.permanent = True
             return redirect(url_for("dashboard"))
-        return render_template("login.html", error=err, dev_hint=dev_hint())
+        throttle.failure(ip, username)
+        return render_template("login.html", error=err, dev_hint=dev_hint()), 401
     return render_template("login.html", dev_hint=dev_hint())
 
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 @login_required
 def logout():
+    from flask import session
     from flask_login import logout_user
     logout_user()
+    session.clear()
     return redirect(url_for("login"))
+
+@app.route("/api/settings", methods=["GET", "POST"])
+@login_required
+def api_settings():
+    if request.method == "GET":
+        return jsonify(settings.all())
+    res = settings.update(request.get_json(force=True) or {})
+    return jsonify(res), (200 if res["ok"] else 400)
 
 @app.route("/")
 @login_required
@@ -252,6 +287,8 @@ def ws_connect():
     if not current_user.is_authenticated:
         return False
     join_room(AUTH_ROOM)
+    with _clients_lock:
+        _clients["n"] += 1
     log.info("WS connect: %s", request.sid)
     emit("system_snapshot", {
         "gpio":    gpio.snapshot(),
@@ -264,6 +301,9 @@ def ws_connect():
 
 @socketio.on("disconnect")
 def ws_disconnect():
+    if current_user.is_authenticated:
+        with _clients_lock:
+            _clients["n"] = max(0, _clients["n"] - 1)
     log.info("WS disconnect: %s", request.sid)
 
 @socketio.on("gpio_toggle")
@@ -277,11 +317,18 @@ def ws_gpio_toggle(data):
 
 # ── Push loop ────────────────────────────────────────────────────────────────
 
+# [SYS-05]
+_clients = {"n": 0}
+_clients_lock = threading.Lock()
+
 def _push_loop():
     while True:
-        time.sleep(2)
+        time.sleep(settings.get("interval"))
+        if _clients["n"] <= 0:
+            continue
         try:
             socketio.emit("metrics", {
+                "gpio":    gpio.read_inputs(),
                 "system":  system.snapshot(),
                 "network": network.snapshot(),
                 "storage": storage.snapshot(),

@@ -22,12 +22,29 @@ const InfoWidget = (() => {
     try {
       const data = await App.api('/api/system/info', 'GET');
       const os   = data.os || {};
+      const hw   = data.hardware || {};
 
       body.innerHTML = `
         <div class="info-grid">
+          <div class="info-item" style="grid-column: span 2">
+            <div class="info-item__key">Modèle</div>
+            <div class="info-item__val">${_esc(hw.model || '—')}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-item__key">SoC · RAM</div>
+            <div class="info-item__val">${_esc([hw.soc, hw.ram_mb ? (hw.ram_mb >= 1024 ? hw.ram_mb / 1024 + ' Go' : hw.ram_mb + ' Mo') : ''].filter(Boolean).join(' · ') || '—')}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-item__key">Révision</div>
+            <div class="info-item__val">${_esc([hw.revision, hw.board_rev && hw.board_rev !== hw.revision ? 'v' + hw.board_rev : ''].filter(Boolean).join(' · ') || '—')}</div>
+          </div>
           <div class="info-item">
             <div class="info-item__key">Système</div>
             <div class="info-item__val">${_esc(os.os || '—')}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-item__key">Architecture</div>
+            <div class="info-item__val">${_esc(hw.kernel_arch || os.architecture || '—')}${hw.userland_bits ? ' · ' + hw.userland_bits + ' bits' : ''}</div>
           </div>
           <div class="info-item">
             <div class="info-item__key">Hôte</div>
@@ -37,9 +54,9 @@ const InfoWidget = (() => {
             <div class="info-item__key">Uptime</div>
             <div class="info-item__val" id="info-uptime">${_esc(data.uptime || '—')}</div>
           </div>
-          <div class="info-item">
-            <div class="info-item__key">Architecture</div>
-            <div class="info-item__val">${_esc(os.architecture || '—')}</div>
+          <div class="info-item" style="grid-column: span 2">
+            <div class="info-item__key">Firmware${hw.bootloader ? ' · EEPROM' : ''}</div>
+            <div class="info-item__val">${_esc([hw.firmware, hw.bootloader].filter(Boolean).join(' · ') || '—')}</div>
           </div>
           <div class="info-item" style="grid-column: span 2">
             <div class="info-item__key">Dernière MAJ</div>

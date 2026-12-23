@@ -689,6 +689,22 @@ body::before {
 }
 [hidden] { display: none !important; }
 
+.topbar__logout { margin: 0; display: flex; }
+.topbar__interval {
+  display: flex; align-items: center; gap: 5px;
+  font-size: .78rem; color: var(--txt-2);
+}
+.topbar__interval select {
+  background: rgba(0,0,0,.4); color: var(--txt); font-family: var(--mono); font-size: .75rem;
+  border: 1px solid var(--glass-border); border-radius: var(--r-sm); padding: 3px 6px;
+}
+.pin-btn.reserved { opacity: .45; cursor: not-allowed; border-style: dashed; }
+.pin-btn__tag {
+  font-family: var(--mono); font-size: .55rem; line-height: 1;
+  color: var(--nb-red); letter-spacing: .03em;
+}
+.iface-wifi { font-family: var(--mono); font-size: .68rem; color: var(--txt-2); margin-left: auto; margin-right: 8px; }
+
 .bt-channel { width: 64px; min-height: 0; resize: none; padding: 5px 7px; }
 
 .bt-issue {

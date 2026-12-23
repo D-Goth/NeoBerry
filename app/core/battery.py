@@ -14,6 +14,8 @@ Sans batterie détectée :
 import os, glob, logging, time, subprocess, shutil
 from pathlib import Path
 
+from core import hardware
+
 log = logging.getLogger("neoberry.battery")
 
 try:
@@ -23,7 +25,7 @@ except ImportError:
     _HAS_PSUTIL = False
 
 try:
-    from ina219 import INA219 as _INA219, DeviceRangeError
+    from ina219 import INA219 as _INA219
     _HAS_INA = True
 except ImportError:
     _HAS_INA = False
@@ -300,6 +302,8 @@ class BatteryMonitor:
         return {
             "throttled":      thr,
             "core_voltage":   _vcgencmd_volts(),
+            "input_volts":    hardware.input_voltage() if hardware.board()["pi5"] else None,
+            "fan_rpm":        hardware.fan_rpm(),
             "timeline":       self._timeline,
             "sample_every":   self.SAMPLE_EVERY,
             "events":         self._events,

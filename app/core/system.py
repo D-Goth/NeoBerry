@@ -4,6 +4,8 @@ NeoBerry v2 — core/system.py
 """
 
 import platform, subprocess, time, logging
+
+from core import hardware
 from datetime import timedelta
 
 try:
@@ -34,6 +36,13 @@ def _read_file(path):
 
 
 class SystemMonitor:
+
+    TOP_EVERY = 10
+
+    def __init__(self):
+        self._top = []
+        self._top_at = 0.0
+        self._procs = {}
 
     def cpu_percent(self, interval=0.1):
         return psutil.cpu_percent(interval=interval) if _HAS_PSUTIL else 0.0
@@ -72,6 +81,8 @@ class SystemMonitor:
         except Exception: return None
 
     def card_temperature(self):
+        if not hardware.board()["pi5"]:
+            return None
         try:
             out = subprocess.check_output(["vcgencmd","measure_temp","pmic"], timeout=2, text=True)
             return float(out.strip().split("=")[1].replace("'C",""))
@@ -90,21 +101,32 @@ class SystemMonitor:
             return {"total":s.total,"used":s.used,"free":s.free,"percent":s.percent,"available":True}
         except Exception: return None
 
+    # [SYS-06]
     def top_processes(self, n=5):
-        if not _HAS_PSUTIL: return []
-        try:
-            procs = []
-            for p in psutil.process_iter(["pid","name","cpu_percent","memory_percent","status"]):
-                try:
-                    i = p.info
-                    if i["status"] == psutil.STATUS_ZOMBIE: continue
-                    procs.append({"pid":i["pid"],"name":(i["name"] or "?")[:20],
-                                  "cpu":round(i["cpu_percent"] or 0,1),
-                                  "mem":round(i["memory_percent"] or 0,1)})
-                except (psutil.NoSuchProcess, psutil.AccessDenied): pass
-            procs.sort(key=lambda x:(x["cpu"],x["mem"]), reverse=True)
-            return procs[:n]
-        except Exception: return []
+        if not _HAS_PSUTIL:
+            return []
+        procs, alive = [], set()
+        for pid in psutil.pids():
+            alive.add(pid)
+            proc = self._procs.get(pid)
+            try:
+                if proc is None:
+                    proc = psutil.Process(pid)
+                    self._procs[pid] = proc
+                    proc.cpu_percent(None)
+                    continue
+                with proc.oneshot():
+                    if proc.status() == psutil.STATUS_ZOMBIE:
+                        continue
+                    procs.append({"pid": pid, "name": (proc.name() or "?")[:20],
+                                  "cpu": round(proc.cpu_percent(None), 1),
+                                  "mem": round(proc.memory_percent(), 1)})
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                self._procs.pop(pid, None)
+        for pid in set(self._procs) - alive:
+            self._procs.pop(pid, None)
+        procs.sort(key=lambda x: (x["cpu"], x["mem"]), reverse=True)
+        return procs[:n]
 
     def throttling(self):
         try:
@@ -141,6 +163,14 @@ class SystemMonitor:
         return {"os":f"{uname.system} {uname.release}","hostname":host,
                 "architecture":uname.machine,"last_update":upd}
 
+    # [SYS-03]
+    def _top_cached(self):
+        now = time.time()
+        if now - self._top_at >= (self.TOP_EVERY if self._top else 2):
+            self._top = self.top_processes()
+            self._top_at = now
+        return self._top
+
     def snapshot(self):
         return {
             "cpu_percent": self.cpu_percent(),
@@ -151,10 +181,13 @@ class SystemMonitor:
             "swap":        self.swap(),
             "uptime":      self.uptime(),
             "throttling":  self.throttling(),
-            "top_procs":   self.top_processes(),
+            "top_procs":   self._top_cached(),
+            "input_volts": hardware.input_voltage() if hardware.board()["pi5"] else None,
+            "fan_rpm":     hardware.fan_rpm(),
         }
 
     def full_info(self):
         snap = self.snapshot()
         snap["os"] = self.os_info()
+        snap["hardware"] = hardware.summary()
         return snap

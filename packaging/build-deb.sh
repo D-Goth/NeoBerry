@@ -18,6 +18,8 @@ find "$PKG/usr/lib/neoberry/app" \( -name '.env' -o -name '*.pyc' -o -name '*.lo
 cp "$ROOT/VERSION" "$PKG/usr/lib/neoberry/VERSION"
 
 install -m 0755 "$ROOT/packaging/files/neoberry"         "$PKG/usr/bin/neoberry"
+install -m 0644 "$ROOT/packaging/files/gunicorn.conf.py" "$PKG/usr/lib/neoberry/gunicorn.conf.py"
+install -m 0755 "$ROOT/packaging/files/neoberry-doctor" "$PKG/usr/lib/neoberry/neoberry-doctor"
 install -m 0644 "$ROOT/packaging/files/neoberry.service" "$PKG/lib/systemd/system/neoberry.service"
 install -m 0440 "$ROOT/packaging/files/sudoers"          "$PKG/etc/sudoers.d/neoberry-service"
 install -m 0644 "$ROOT/packaging/files/pam"              "$PKG/etc/pam.d/neoberry"
@@ -32,6 +34,7 @@ for f in config postinst prerm postrm; do install -m 0755 "$ROOT/packaging/DEBIA
 
 find "$PKG" -type d -exec chmod 0755 {} +
 find "$PKG/usr/lib/neoberry" -type f -exec chmod 0644 {} +
+chmod 0755 "$PKG/usr/lib/neoberry/neoberry-doctor"
 
 mkdir -p "$OUT"
 dpkg-deb --root-owner-group -Zxz --build "$PKG" "$OUT/neoberry_${VERSION}_all.deb" >/dev/null

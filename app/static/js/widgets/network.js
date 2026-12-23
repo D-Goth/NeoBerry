@@ -31,6 +31,16 @@ const NetworkWidget = (() => {
     _init = true;
   }
 
+  // [NTJ-01]
+  function _esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function _bars(dbm) {
+    const n = dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -78 ? 2 : 1;
+    return '▂▄▆█'.slice(0, n).padEnd(4, '·');
+  }
+
   function update(data) {
     _setup();
 
@@ -46,13 +56,18 @@ const NetworkWidget = (() => {
     // Interface list
     const list = document.getElementById('iface-list');
     if (list && Array.isArray(data.interfaces)) {
-      list.innerHTML = data.interfaces.map(iface => `
+      const wifi = Object.fromEntries((data.wifi || []).map(w => [w.name, w]));
+      list.innerHTML = data.interfaces.map(iface => {
+        const w = wifi[iface.name];
+        const sig = w ? `<span class="iface-wifi" title="Signal Wi-Fi">${_esc(w.ssid || 'Wi-Fi')}${w.dbm != null ? ` · ${_bars(w.dbm)} ${w.dbm} dBm` : ''}</span>` : '';
+        return `
         <div class="iface-item">
           <div class="iface-dot ${iface.up ? 'iface-dot--up' : 'iface-dot--down'}"></div>
-          <span class="iface-name">${iface.name}</span>
-          <span class="iface-ip">${iface.ip || '—'}</span>
-        </div>
-      `).join('') || '<span class="muted" style="font-size:0.8rem">Aucune interface</span>';
+          <span class="iface-name">${_esc(iface.name)}</span>
+          ${sig}
+          <span class="iface-ip">${_esc(iface.ip || '—')}</span>
+        </div>`;
+      }).join('') || '<span class="muted" style="font-size:0.8rem">Aucune interface</span>';
     }
   }
 

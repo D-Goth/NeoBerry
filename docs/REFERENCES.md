@@ -6,6 +6,18 @@ Chaque bloc de code est repéré par un code `[MOD-NN]`. Ce fichier donne sa dé
 |---|---|
 | BTH | `app/core/bluetooth.py` — Bluetooth côté serveur |
 | BTJ | `app/static/js/bluetooth.js` — Bluetooth côté interface |
+| AUT | `app/core/auth.py` — authentification PAM |
+| SEC | `app/core/security.py` — CSRF, en-têtes, anti-brute-force |
+| CFG | `app/core/settings.py` — réglages persistants |
+| HWD | `app/core/hardware.py` — détection du modèle |
+| GPI | `app/core/gpio.py` — GPIO côté serveur |
+| GPJ | `app/static/js/widgets/gpio.js` — GPIO côté interface |
+| NET | `app/core/network.py` — réseau |
+| NTJ | `app/static/js/widgets/network.js` — widget Réseau |
+| SYS | `app/app.py`, `app/core/system.py` — routes système, WebSocket, métriques |
+| APP | `app/static/js/app.js` — client principal |
+| DOC | `packaging/files/neoberry-doctor` — diagnostic |
+| PKG | `packaging/` — paquet Debian |
 
 ## BTH-01
 
@@ -555,3 +567,625 @@ Arrête et désactive le service à la désinstallation.
 **Fichier :** `packaging/build-deb.sh`
 
 Assemble l'arborescence du paquet et construit `dist/neoberry_<VERSION>_all.deb` avec `dpkg-deb`.
+
+## HWD-01
+
+**Fichier :** `app/core/hardware.py`
+
+Tables de décodage du code de révision Raspberry Pi : type de carte, SoC, mémoire, fabricant ; modèles avec radio intégrée ou Ethernet ; anciens codes Pi 1 (révision du connecteur).
+
+```python
+TYPES = {
+    0x00: "A", 0x01: "B", 0x02: "A+", 0x03: "B+", 0x04: "2B", 0x06: "CM1",
+    0x08: "3B", 0x09: "Zero", 0x0A: "CM3", 0x0C: "Zero W", 0x0D: "3B+",
+    0x0E: "3A+", 0x10: "CM3+", 0x11: "4B", 0x12: "Zero 2 W", 0x13: "400",
+    0x14: "CM4", 0x15: "CM4S", 0x17: "5", 0x18: "CM5", 0x19: "500", 0x1A: "CM5 Lite",
+}
+PROCESSORS = {0: "BCM2835", 1: "BCM2836", 2: "BCM2837", 3: "BCM2711", 4: "BCM2712"}
+MEMORY_MB = {0: 256, 1: 512, 2: 1024, 3: 2048, 4: 4096, 5: 8192, 6: 16384}
+    …
+```
+
+## HWD-02
+
+**Fichier :** `app/core/hardware.py`
+
+Broches BCM disponibles selon le connecteur : 40 broches (GPIO 2 à 27) ou 26 broches des Pi 1 A/B, différentes entre la révision 1 et la révision 2.
+
+```python
+PINS_40 = list(range(2, 28))
+PINS_26_REV1 = [0, 1, 4, 7, 8, 9, 10, 11, 14, 15, 17, 18, 21, 22, 23, 24, 25]
+PINS_26_REV2 = [2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 17, 18, 22, 23, 24, 25, 27]
+
+
+def _read(path: str) -> str | None:
+    try:
+        return Path(path).read_text(errors="ignore").replace("\x00", "").strip()
+    …
+```
+
+## HWD-03
+
+**Fichier :** `app/core/hardware.py`
+
+Décodage du champ Revision de /proc/cpuinfo (nouveau format avec le bit 23, ou ancien format Pi 1) et description de la carte, mise en cache : modèle, broches, radio attendue, modèle lent (BCM2835), Pi 5.
+
+```python
+def decode_revision(code: str) -> dict:
+    code = (code or "").strip().lower()
+    if not code:
+        return {}
+    try:
+        value = int(code, 16)
+    except ValueError:
+        return {}
+    …
+```
+
+## HWD-04
+
+**Fichier :** `app/core/hardware.py`
+
+Versions du firmware et de l'EEPROM (Pi 4 et 5) via vcgencmd, et architecture du noyau et du système (32 ou 64 bits).
+
+```python
+@lru_cache(maxsize=1)
+def firmware() -> dict:
+    out = {"firmware": None, "bootloader": None}
+    version = _run("vcgencmd", "version")
+    if version:
+        lines = version.splitlines()
+        out["firmware"] = lines[0] if lines else None
+    boot = _run("vcgencmd", "bootloader_version")
+    …
+```
+
+## HWD-05
+
+**Fichier :** `app/core/hardware.py`
+
+Mesures propres au Pi 5 : tension d'entrée 5 V lue sur le PMIC et vitesse du ventilateur officiel.
+
+```python
+def input_voltage() -> float | None:
+    out = _run("vcgencmd", "pmic_read_adc", "EXT5V_V")
+    if not out:
+        return None
+    match = re.search(r"=([\d.]+)V", out)
+    return round(float(match.group(1)), 3) if match else None
+```
+
+## HWD-06
+
+**Fichier :** `app/core/hardware.py`
+
+Broches réservées par les interfaces activées dans le noyau : I²C (/dev/i2c-1), SPI (/dev/spidev0.*), UART (/dev/serial0), 1-Wire.
+
+```python
+def reserved_pins() -> dict:
+    reserved = {}
+    if glob.glob("/dev/i2c-1"):
+        reserved.update({2: "I²C", 3: "I²C"})
+    if glob.glob("/dev/spidev0.*"):
+        reserved.update({7: "SPI", 8: "SPI", 9: "SPI", 10: "SPI", 11: "SPI"})
+    if os.path.exists("/dev/serial0"):
+        reserved.update({14: "UART", 15: "UART"})
+    …
+```
+
+## GPI-01
+
+**Fichier :** `app/core/gpio.py`
+
+Chargement de RPi.GPIO (ou de rpi-lgpio, compatible Pi 5). lgpio crée un fichier de notification dans le dossier courant : LG_WD pointe vers un dossier accessible en écriture.
+
+```python
+if "LG_WD" not in os.environ:
+    _wd = "/var/lib/neoberry" if os.access("/var/lib/neoberry", os.W_OK) else tempfile.gettempdir()
+    os.environ["LG_WD"] = _wd if not os.access(os.getcwd(), os.W_OK) else os.getcwd()
+try:
+    import RPi.GPIO as _GPIO
+    _GPIO.setmode(_GPIO.BCM)
+    _GPIO.setwarnings(False)
+    _HAS_GPIO = True
+    …
+```
+
+## GPI-02
+
+**Fichier :** `app/core/gpio.py`
+
+Broches indisponibles : réservées par une interface du noyau ou configurées en fonction alternative. Toute action sur une broche inexistante ou réservée est refusée.
+
+```python
+    def _reserved(self) -> dict[int, str]:
+        reserved = {p: name for p, name in hardware.reserved_pins().items() if p in self.pins}
+        if _HAS_GPIO and hasattr(_GPIO, "gpio_function"):
+            for pin in self.pins:
+                if self._mode[pin] != "free" or pin in reserved:
+                    continue
+                try:
+                    func = _GPIO.gpio_function(pin)
+    …
+```
+
+## GPI-03
+
+**Fichier :** `app/core/gpio.py`
+
+Changement de mode et pilotage d'une sortie. Une broche n'est configurée qu'à sa première utilisation : NeoBerry ne touche plus à toutes les broches au démarrage.
+
+```python
+    def set_mode(self, pin: int, mode: str) -> dict:
+        if mode not in MODES:
+            return {"ok": False, "error": "Mode inconnu"}
+        error = self._check(pin)
+        if error:
+            return {"ok": False, "error": error}
+        with self._lock:
+            if _HAS_GPIO:
+    …
+```
+
+## GPI-04
+
+**Fichier :** `app/core/gpio.py`
+
+Lecture des broches en entrée (envoyée avec les métriques) et instantané complet de la grille.
+
+```python
+    def read_inputs(self) -> dict[int, bool]:
+        out = {}
+        for pin, mode in self._mode.items():
+            if mode != "input":
+                continue
+            if _HAS_GPIO:
+                try:
+                    self._state[pin] = bool(_GPIO.input(pin))
+    …
+```
+
+## GPJ-01
+
+**Fichier :** `app/static/js/widgets/gpio.js`
+
+Rendu de la grille GPIO à partir des broches envoyées par le serveur (26 ou 40), avec l'état libre / sortie / entrée / réservée.
+
+```javascript
+  function title(pin, p) {
+    if (p.reserved) return `GPIO ${pin} — utilisée par ${p.reserved}`;
+    const mode = { free: 'libre', output: 'sortie', input: 'entrée' }[p.mode] || p.mode;
+    return `GPIO ${pin} — ${mode} · clic droit ou appui long : entrée/sortie`;
+  }
+
+  function classes(p) {
+    return ['pin-btn',
+    …
+```
+
+## GPJ-02
+
+**Fichier :** `app/static/js/widgets/gpio.js`
+
+Clic : bascule d'une sortie (mise à jour immédiate, annulée en cas d'erreur). Clic droit ou appui long : entrée ↔ sortie.
+
+```javascript
+  async function toggle(pin) {
+    const p = pins[pin];
+    if (!p || p.reserved || p.mode === 'input') return;
+    const next = !p.state;
+    p.state = next;
+    update(pin);
+    const r = await App.api(`/api/gpio/${pin}`, 'POST', { state: next });
+    if (!r.ok) {
+    …
+```
+
+## GPJ-03
+
+**Fichier :** `app/static/js/widgets/gpio.js`
+
+Application de l'instantané, des changements d'état diffusés et des lectures d'entrées.
+
+```javascript
+  function applySnapshot(data) {
+    pins = {};
+    order = Object.keys(data.pins || {}).map(Number).sort((a, b) => a - b);
+    order.forEach(pin => { pins[pin] = data.pins[pin]; });
+    render();
+    const badge = $('gpio-sim-badge');
+    if (badge) badge.style.display = data.simulation ? 'inline-flex' : 'none';
+    const hdr = $('gpio-header');
+    …
+```
+
+## SYS-06
+
+**Fichier :** `app/core/system.py`
+
+Calcul du CPU par processus en réutilisant les objets psutil d'un passage à l'autre (sinon la valeur vaut toujours 0).
+
+```python
+    def top_processes(self, n=5):
+        if not _HAS_PSUTIL:
+            return []
+        procs, alive = [], set()
+        for pid in psutil.pids():
+            alive.add(pid)
+            proc = self._procs.get(pid)
+            try:
+    …
+```
+
+## SYS-03
+
+**Fichier :** `app/core/system.py`
+
+Top processus recalculé toutes les 10 s seulement (2 s tant que la liste est vide), pour ménager les modèles mono-cœur.
+
+```python
+    def _top_cached(self):
+        now = time.time()
+        if now - self._top_at >= (self.TOP_EVERY if self._top else 2):
+            self._top = self.top_processes()
+            self._top_at = now
+        return self._top
+
+    def snapshot(self):
+    …
+```
+
+## SYS-04
+
+**Fichier :** `app/app.py`
+
+Configuration de la session et de la sécurité : cookies HttpOnly, SameSite=Lax, Secure si HTTPS, durée de 12 h ; contrôle CSRF avant chaque requête, en-têtes de sécurité après.
+
+```python
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=bool(os.environ.get("NEOBERRY_CERT")),
+    PERMANENT_SESSION_LIFETIME=12 * 3600,
+)
+app.before_request(check_csrf)
+app.after_request(security_headers)
+    …
+```
+
+## SYS-05
+
+**Fichier :** `app/app.py`
+
+Boucle d'envoi des métriques à l'intervalle réglé ; aucun calcul quand aucun client connecté n'écoute.
+
+```python
+_clients = {"n": 0}
+_clients_lock = threading.Lock()
+
+def _push_loop():
+    while True:
+        time.sleep(settings.get("interval"))
+        if _clients["n"] <= 0:
+            continue
+    …
+```
+
+## NET-01
+
+**Fichier :** `app/core/network.py`
+
+Test de connexion à Internet mis en cache 30 s, avec fermeture du socket (l'ancien code fixait un délai global et laissait un socket ouvert à chaque passage).
+
+```python
+    def internet_reachable(self, host: str = "1.1.1.1", port: int = 53) -> bool:
+        now = time.time()
+        if now - self._net_at < 30:
+            return self._net_ok
+        try:
+            with socket.create_connection((host, port), timeout=1):
+                self._net_ok = True
+        except OSError:
+    …
+```
+
+## NET-02
+
+**Fichier :** `app/core/network.py`
+
+Signal Wi-Fi par interface depuis /proc/net/wireless et nom du réseau via « iw », mis en cache 60 s.
+
+```python
+    def wifi(self) -> list[dict]:
+        out = []
+        try:
+            lines = open("/proc/net/wireless").read().splitlines()[2:]
+        except OSError:
+            return out
+        for line in lines:
+            parts = line.split()
+    …
+```
+
+## NTJ-01
+
+**Fichier :** `app/static/js/widgets/network.js`
+
+Échappement HTML et barres de signal Wi-Fi du widget Réseau.
+
+```javascript
+  function _esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function _bars(dbm) {
+    const n = dbm >= -55 ? 4 : dbm >= -67 ? 3 : dbm >= -78 ? 2 : 1;
+    return '▂▄▆█'.slice(0, n).padEnd(4, '·');
+  }
+    …
+```
+
+## CFG-01
+
+**Fichier :** `app/core/settings.py`
+
+Réglages persistants dans /var/lib/neoberry/settings.json (ou app/data en développement). Intervalle par défaut : 5 s sur les modèles mono-cœur, 2 s sinon.
+
+```python
+_SYSTEM_DIR = Path("/var/lib/neoberry")
+DATA_DIR = Path(os.environ.get("NEOBERRY_DATA") or
+                (_SYSTEM_DIR if os.access(_SYSTEM_DIR, os.W_OK) else Path(__file__).resolve().parent.parent / "data"))
+FILE = DATA_DIR / "settings.json"
+LIMITS = {"interval": (1, 30)}
+
+
+class Settings:
+    …
+```
+
+## CFG-02
+
+**Fichier :** `app/core/settings.py`
+
+Validation (entier dans les bornes) et enregistrement atomique des réglages.
+
+```python
+    def update(self, values: dict) -> dict:
+        clean = {}
+        for key, (low, high) in LIMITS.items():
+            if key not in values:
+                continue
+            try:
+                value = int(values[key])
+            except (TypeError, ValueError):
+    …
+```
+
+## SEC-01
+
+**Fichier :** `app/core/security.py`
+
+Jeton CSRF par session, vérifié sur toute requête qui modifie un état (en-tête X-CSRF-Token ou champ de formulaire). Les échanges Socket.IO sont exclus : ils sont protégés par la session et la politique d'origine.
+
+```python
+def csrf_token() -> str:
+    token = session.get(CSRF_FIELD)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session[CSRF_FIELD] = token
+    return token
+```
+
+## SEC-02
+
+**Fichier :** `app/core/security.py`
+
+En-têtes de sécurité : CSP limitée à l'origine du Pi, interdiction d'affichage en cadre, nosniff, Referrer-Policy, Permissions-Policy, HSTS en HTTPS. « unsafe-inline » reste nécessaire tant que les templates utilisent des onclick.
+
+```python
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; "
+       "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+
+
+def security_headers(response):
+    response.headers.setdefault("Content-Security-Policy", CSP)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    …
+```
+
+## SEC-03
+
+**Fichier :** `app/core/security.py`
+
+Anti-brute-force : 5 échecs en 5 minutes depuis une même adresse bloquent les connexions de cette adresse pendant 5 minutes. Un succès remet le compteur à zéro.
+
+```python
+class LoginThrottle:
+    MAX_FAILURES = 5
+    WINDOW = 300
+    LOCK = 300
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._fails: dict[str, list[float]] = {}
+    …
+```
+
+## APP-02
+
+**Fichier :** `app/static/js/app.js`
+
+Ajout automatique de l'en-tête X-CSRF-Token à toute requête fetch non GET vers le Pi, à partir de la balise meta de la page.
+
+```javascript
+(() => {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  const token = meta ? meta.content : '';
+  const native = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const url = typeof input === 'string' ? input : input.url;
+    const sameOrigin = url.startsWith('/') || url.startsWith(location.origin);
+    …
+```
+
+## APP-03
+
+**Fichier :** `app/static/js/app.js`
+
+Sélecteur d'intervalle de rafraîchissement de la barre du haut : lecture et enregistrement via /api/settings.
+
+```javascript
+  async function initInterval() {
+    const sel = document.getElementById('refresh-interval');
+    if (!sel) return;
+    try {
+      const s = await api('/api/settings', 'GET');
+      if (s.interval) {
+        if (![...sel.options].some(o => +o.value === s.interval)) sel.add(new Option(`${s.interval} s`, s.interval));
+        sel.value = String(s.interval);
+    …
+```
+
+## DOC-01
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — carte : modèle, SoC, mémoire, connecteur, architecture.
+
+```python
+def check_board():
+    section("Carte")
+    b = hardware.summary()
+    if not b["is_pi"]:
+        mark("warn", f"Pas un Raspberry Pi ({b['model']}) : GPIO et vcgencmd en simulation")
+        return b
+    ram = f"{b['ram_mb']} Mo" if b["ram_mb"] else "?"
+    mark("info", f"{b['model']} — {b['soc']}, {ram}, connecteur {b['header']} broches")
+    …
+```
+
+## DOC-02
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — version de Python et modules requis ou optionnels, avec le paquet apt à installer.
+
+```python
+def check_python(board):
+    section("Python et dépendances")
+    v = sys.version_info
+    if v >= (3, 11):
+        mark("ok", f"Python {v.major}.{v.minor}")
+    else:
+        mark("fail", f"Python {v.major}.{v.minor} (3.11 minimum)", "Raspberry Pi OS Bookworm ou plus récent requis")
+    required = {"flask": "python3-flask", "flask_login": "python3-flask-login",
+    …
+```
+
+## DOC-03
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — compte de service : groupes video, gpio, bluetooth, shadow ; comptes autorisés ; PAM ; validité du sudoers ; ancien sudoers encore présent.
+
+```python
+def check_account():
+    section("Compte de service et droits")
+    try:
+        pw = pwd.getpwnam(SERVICE_USER)
+    except KeyError:
+        mark("fail", "Utilisateur neoberry absent", "réinstallez le paquet neoberry")
+        return
+    member_of = {g.gr_name for g in grp.getgrall() if SERVICE_USER in g.gr_mem}
+    …
+```
+
+## DOC-04
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — configuration : droits du fichier, clé de session, mode production, HTTPS.
+
+```python
+def check_config():
+    section("Configuration")
+    if not ENV_FILE.exists():
+        mark("fail", f"{ENV_FILE} absent", "sudo dpkg-reconfigure neoberry")
+        return {}
+    st = ENV_FILE.stat()
+    if stat.S_IMODE(st.st_mode) & 0o007:
+        mark("fail", f"{ENV_FILE} lisible par tous", f"sudo chmod 640 {ENV_FILE}")
+    …
+```
+
+## DOC-05
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — vcgencmd accessible au service, sous-tension en cours ou depuis le démarrage, tension d'entrée du Pi 5.
+
+```python
+def check_firmware(board):
+    section("Mesures matérielles (vcgencmd)")
+    if not board["is_pi"]:
+        mark("info", "Ignoré hors Raspberry Pi")
+        return
+    if not shutil.which("vcgencmd"):
+        mark("warn", "vcgencmd absent : pas de throttling, tension ni fréquence fiables",
+             "sudo apt install raspi-utils")
+    …
+```
+
+## DOC-06
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — Bluetooth : adaptateur attendu selon le modèle, rfkill, service bluetooth, état de hci0.
+
+```python
+def check_bluetooth(board):
+    section("Bluetooth")
+    adapters = sorted(p.name for p in Path("/sys/class/bluetooth").glob("hci*")) if Path("/sys/class/bluetooth").exists() else []
+    if not adapters:
+        if board["expects_radio"]:
+            mark("fail", "Aucun adaptateur alors que ce modèle a du Bluetooth intégré",
+                 "dmesg | grep -i -E 'bluetooth|hci0' ; sudo apt install --reinstall pi-bluetooth")
+        else:
+    …
+```
+
+## DOC-07
+
+**Fichier :** `packaging/files/neoberry-doctor`
+
+Diagnostic — service systemd actif, démarrage automatique, ancien service qui masquerait celui du paquet, port à l'écoute.
+
+```python
+def check_service(env):
+    section("Service")
+    if not Path("/run/systemd/system").exists():
+        mark("warn", "systemd n'est pas le système d'init : service non géré ici")
+        return
+    _, active = run("systemctl", "is-active", "neoberry")
+    _, enabled = run("systemctl", "is-enabled", "neoberry")
+    mark("ok" if active == "active" else "fail", f"neoberry : {active or 'inconnu'}",
+    …
+```
+
+## PKG-10
+
+**Fichier :** `packaging/files/gunicorn.conf.py`
+
+Configuration Gunicorn lue par le service : adresse d'écoute, worker gthread, et certificat HTTPS si NEOBERRY_CERT et NEOBERRY_KEY existent.
+
+```python
+bind = os.environ.get("NEOBERRY_BIND", "0.0.0.0:5000")
+worker_class = "gthread"
+workers = 1
+threads = int(os.environ.get("NEOBERRY_THREADS", "8"))
+timeout = 120
+loglevel = "warning"
+chdir = "/usr/lib/neoberry/app"
+```

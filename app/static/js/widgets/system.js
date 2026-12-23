@@ -183,6 +183,8 @@ const SystemWidget = (() => {
       const chart = _charts[g.id];
       if (!chart) return;
       const raw = g.get(data);
+      const wrap = chart.canvas.closest('.gauge-wrap');
+      if (wrap) wrap.hidden = raw == null;
       if (raw == null) return;
       const pct = Math.min(100, Math.max(0, (raw / g.max) * 100));
       chart.data.datasets[0].data = [pct, 100 - pct];

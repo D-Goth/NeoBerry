@@ -9,8 +9,9 @@ Type=simple
 User=neoberry
 Group=neoberry
 EnvironmentFile=/etc/neoberry/neoberry.env
+Environment=LG_WD=/var/lib/neoberry
 WorkingDirectory=/usr/lib/neoberry/app
-ExecStart=/usr/bin/gunicorn --chdir /usr/lib/neoberry/app --worker-class gthread --workers 1 --threads 8 --bind ${NEOBERRY_BIND} --timeout 120 --log-level warning app:app
+ExecStart=/usr/bin/gunicorn -c /usr/lib/neoberry/gunicorn.conf.py app:app
 Restart=on-failure
 RestartSec=5
 PrivateTmp=yes

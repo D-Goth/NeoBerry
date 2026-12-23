@@ -3,6 +3,24 @@
  * WebSocket, horloge semaine, actions système, toasts.
  */
 
+// [APP-02]
+(() => {
+  const meta = document.querySelector('meta[name="csrf-token"]');
+  const token = meta ? meta.content : '';
+  const native = window.fetch.bind(window);
+  window.fetch = (input, init = {}) => {
+    const method = (init.method || 'GET').toUpperCase();
+    const url = typeof input === 'string' ? input : input.url;
+    const sameOrigin = url.startsWith('/') || url.startsWith(location.origin);
+    if (token && sameOrigin && !['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      const headers = new Headers(init.headers || {});
+      headers.set('X-CSRF-Token', token);
+      init = { ...init, headers };
+    }
+    return native(input, init);
+  };
+})();
+
 const App = (() => {
 
   let _socket = null;
@@ -39,6 +57,7 @@ const App = (() => {
     }));
 
     _socket.on('metrics', safe((data) => {
+      if (data.gpio)    GPIO.applyInputs(data.gpio);
       if (data.system)  SystemWidget.update(data.system);
       if (data.network) NetworkWidget.update(data.network);
       if (data.storage) StorageWidget.update(data.storage);
@@ -196,7 +215,25 @@ const App = (() => {
 
   // ── Init ──────────────────────────────────────────────────────────────────
 
+  // [APP-03]
+  async function initInterval() {
+    const sel = document.getElementById('refresh-interval');
+    if (!sel) return;
+    try {
+      const s = await api('/api/settings', 'GET');
+      if (s.interval) {
+        if (![...sel.options].some(o => +o.value === s.interval)) sel.add(new Option(`${s.interval} s`, s.interval));
+        sel.value = String(s.interval);
+      }
+    } catch {}
+    sel.addEventListener('change', async () => {
+      const r = await api('/api/settings', 'POST', { interval: +sel.value });
+      showToast(r.ok ? `Rafraîchissement : ${sel.value} s` : (r.error || 'Erreur'), r.ok ? 'green' : 'red');
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    initInterval();
     initClock();
     initSocket();
     setTimeout(loadAutostart, 800);

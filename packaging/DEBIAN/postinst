@@ -39,6 +39,7 @@ NEOBERRY_ENV=production
 NEOBERRY_BIND=0.0.0.0:$port
 NEOBERRY_PAM_SERVICE=neoberry
 NEOBERRY_GROUP=neoberry-users
+NEOBERRY_DATA=/var/lib/neoberry
 ENV
     fi
     chown root:neoberry "$ENV_FILE"

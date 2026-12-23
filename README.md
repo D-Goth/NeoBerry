@@ -59,6 +59,34 @@ packaging/build-deb.sh      # → dist/neoberry_X.Y.Z_all.deb
 
 ---
 
+## 🍓 Compatibilité des modèles
+
+NeoBerry détecte le modèle au démarrage et adapte la grille GPIO et les mesures disponibles. Un seul paquet sert pour tous les modèles (32 et 64 bits). Système requis : Raspberry Pi OS **Bookworm ou plus récent** (Python 3.11).
+
+| Modèle | Connecteur | Bluetooth / Wi-Fi | Mesures en plus | Rafraîchissement par défaut |
+|---|---|---|---|---|
+| Pi 1 A / B | 26 broches (rév. 1 ou 2) | — | — | 5 s |
+| Pi 1 A+ / B+, Pi 2 | 40 broches | — | — | 5 s (Pi 1), 2 s (Pi 2) |
+| Zero / **Zero W** | 40 broches | Zero W : oui | Signal Wi-Fi | 5 s |
+| Zero 2 W | 40 broches | oui | Signal Wi-Fi | 2 s |
+| **3B / 3B+** / 3A+ | 40 broches | oui | — | 2 s |
+| **4B** / 400 | 40 broches | oui | EEPROM | 2 s |
+| 5 / 500 | 40 broches | oui | Tension d'entrée 5 V, T° PMIC, ventilateur, EEPROM | 2 s |
+
+Les modèles en gras font partie du matériel de test. Le rafraîchissement se règle dans la barre du haut (⟳).
+
+Les broches déjà utilisées par I²C, SPI, UART ou 1-Wire sont verrouillées dans la grille GPIO, pour ne pas perturber le matériel branché. NeoBerry ne configure une broche qu'au moment où vous l'utilisez.
+
+### Diagnostic
+
+```bash
+sudo neoberry doctor
+```
+
+Vérifie le modèle, les dépendances, les droits du service (groupes `video`, `gpio`, `bluetooth`, `shadow`), le Bluetooth (rfkill, adaptateur), l'alimentation (sous-tension), la configuration et le service. Lancez-le sur chaque Pi après installation.
+
+---
+
 ## 🧪 Mode développement (VM / hors Raspberry Pi)
 
 ```bash
@@ -88,6 +116,8 @@ neoberry status                   # État du service
 neoberry logs                     # Journaux en direct (Ctrl+C pour quitter)
 neoberry enable | disable         # Démarrage automatique au boot
 neoberry adduser <utilisateur>    # Autoriser un autre compte Linux
+neoberry doctor                   # Diagnostic complet (avec sudo)
+neoberry https | http             # Activer / désactiver HTTPS
 neoberry url                      # Adresse de l'interface
 neoberry version                  # Version installée
 ```
@@ -162,6 +192,9 @@ En développement (sans paquet), `bash run_neoberry.sh --dev` reste disponible.
 - Service exécuté par un utilisateur système dédié `neoberry`, jamais par root
 - Actions root limitées à une liste fermée de commandes (`/etc/sudoers.d/neoberry-service`)
 - WebSocket et API réservés aux sessions connectées
+- Jeton CSRF sur toutes les actions, en-têtes de sécurité (CSP, X-Frame-Options…), cookies `HttpOnly` / `SameSite`
+- Blocage de 5 minutes après 5 échecs de connexion depuis une même adresse
+- HTTPS en une commande : `sudo neoberry https` (certificat auto-signé)
 - Aucune ressource externe : bibliothèques JS et polices embarquées (fonctionne hors ligne)
 
 ---
@@ -282,6 +315,8 @@ NEOBERRY_ENV=production            # désactive le fallback dev
 NEOBERRY_BIND=0.0.0.0:5000         # adresse et port d'écoute
 NEOBERRY_PAM_SERVICE=neoberry      # service PAM utilisé
 NEOBERRY_GROUP=neoberry-users      # groupe autorisé à se connecter
+NEOBERRY_DATA=/var/lib/neoberry    # réglages enregistrés depuis l'interface
+NEOBERRY_CERT=…  NEOBERRY_KEY=…    # ajoutés par « neoberry https »
 ```
 
 Après modification : `neoberry restart`.

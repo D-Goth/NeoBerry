@@ -5,7 +5,7 @@ Priority: optional
 Architecture: all
 Maintainer: D-Goth <34000182+D-Goth@users.noreply.github.com>
 Depends: python3 (>= 3.11), python3-flask, python3-flask-login, python3-flask-socketio, python3-psutil, python3-pampy, python3-six, python3-dotenv, gunicorn, python3-dbus, python3-gi, adduser, sudo, debconf (>= 0.5) | debconf-2.0
-Recommends: bluez, rfkill, python3-simple-websocket, python3-rpi-lgpio | python3-rpi.gpio
+Recommends: bluez, rfkill, openssl, iw, python3-simple-websocket, python3-rpi-lgpio | python3-rpi.gpio
 Suggests: raspi-utils | libraspberrypi-bin
 Homepage: https://github.com/D-Goth/NeoBerry
 Description: tableau de bord web pour Raspberry Pi

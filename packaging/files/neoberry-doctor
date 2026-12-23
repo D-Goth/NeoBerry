@@ -1,0 +1,288 @@
+#!/usr/bin/python3
+import grp
+import importlib
+import os
+import pwd
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+APP = Path(os.environ.get("NEOBERRY_APP", "/usr/lib/neoberry/app"))
+if not APP.exists():
+    APP = Path(__file__).resolve().parent.parent.parent / "app"
+sys.path.insert(0, str(APP))
+
+from core import hardware
+
+ENV_FILE = Path("/etc/neoberry/neoberry.env")
+SERVICE_USER = "neoberry"
+COLOR = sys.stdout.isatty()
+results = {"ok": 0, "warn": 0, "fail": 0}
+
+
+def mark(level: str, text: str, hint: str = ""):
+    icon = {"ok": "✔", "warn": "⚠", "fail": "✖", "info": "•"}[level]
+    tint = {"ok": "32", "warn": "33", "fail": "31", "info": "36"}[level]
+    head = f"\033[{tint}m{icon}\033[0m" if COLOR else icon
+    print(f"  {head} {text}")
+    if hint:
+        print(f"      → {hint}")
+    if level in results:
+        results[level] += 1
+
+
+def section(title: str):
+    print(f"\n{title}")
+
+
+def run(*cmd, user: str | None = None) -> tuple[int, str]:
+    if user and os.geteuid() == 0:
+        cmd = ("runuser", "-u", user, "--", *cmd)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        return r.returncode, (r.stdout or r.stderr).strip()
+    except FileNotFoundError:
+        return 127, ""
+    except Exception as exc:
+        return 1, str(exc)
+
+
+def env_values() -> dict:
+    values = {}
+    try:
+        for line in ENV_FILE.read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.split("#", 1)[0].strip()
+    except OSError:
+        pass
+    return values
+
+
+# [DOC-01]
+def check_board():
+    section("Carte")
+    b = hardware.summary()
+    if not b["is_pi"]:
+        mark("warn", f"Pas un Raspberry Pi ({b['model']}) : GPIO et vcgencmd en simulation")
+        return b
+    ram = f"{b['ram_mb']} Mo" if b["ram_mb"] else "?"
+    mark("info", f"{b['model']} — {b['soc']}, {ram}, connecteur {b['header']} broches")
+    bits = b.get("userland_bits")
+    mark("info", f"Noyau {b['kernel_arch']}, système {bits} bits" if bits else f"Noyau {b['kernel_arch']}")
+    if b["slow"]:
+        mark("info", "Modèle mono-cœur : rafraîchissement par défaut à 5 s")
+    return b
+
+
+# [DOC-02]
+def check_python(board):
+    section("Python et dépendances")
+    v = sys.version_info
+    if v >= (3, 11):
+        mark("ok", f"Python {v.major}.{v.minor}")
+    else:
+        mark("fail", f"Python {v.major}.{v.minor} (3.11 minimum)", "Raspberry Pi OS Bookworm ou plus récent requis")
+    required = {"flask": "python3-flask", "flask_login": "python3-flask-login",
+                "flask_socketio": "python3-flask-socketio", "psutil": "python3-psutil",
+                "pam": "python3-pampy", "six": "python3-six", "dotenv": "python3-dotenv"}
+    optional = {"dbus": "python3-dbus (Bluetooth)", "gi": "python3-gi (Bluetooth)",
+                "simple_websocket": "python3-simple-websocket (transport WebSocket, sinon long-polling)"}
+    if board["is_pi"]:
+        optional["RPi.GPIO"] = "python3-rpi-lgpio (GPIO réels)"
+    for mod, pkg in required.items():
+        try:
+            importlib.import_module(mod)
+            mark("ok", mod)
+        except Exception as exc:
+            mark("fail", f"{mod} absent ({exc.__class__.__name__})", f"sudo apt install {pkg}")
+    for mod, pkg in optional.items():
+        try:
+            importlib.import_module(mod)
+            mark("ok", mod)
+        except Exception:
+            mark("warn", f"{mod} absent", f"sudo apt install {pkg.split(' ')[0]} — {pkg}")
+
+
+# [DOC-03]
+def check_account():
+    section("Compte de service et droits")
+    try:
+        pw = pwd.getpwnam(SERVICE_USER)
+    except KeyError:
+        mark("fail", "Utilisateur neoberry absent", "réinstallez le paquet neoberry")
+        return
+    member_of = {g.gr_name for g in grp.getgrall() if SERVICE_USER in g.gr_mem}
+    member_of.add(grp.getgrgid(pw.pw_gid).gr_name)
+    for group, why in (("video", "vcgencmd (températures, tension, throttling)"),
+                       ("gpio", "accès GPIO"), ("bluetooth", "Bluetooth"),
+                       ("shadow", "vérification des mots de passe PAM")):
+        try:
+            grp.getgrnam(group)
+        except KeyError:
+            mark("info", f"Groupe {group} inexistant sur ce système")
+            continue
+        if group in member_of:
+            mark("ok", f"neoberry ∈ {group}")
+        else:
+            mark("warn", f"neoberry n'est pas dans {group} ({why})", f"sudo adduser neoberry {group}")
+    try:
+        users = grp.getgrnam("neoberry-users").gr_mem
+        if users:
+            mark("ok", f"Comptes autorisés : {', '.join(users)}")
+        else:
+            mark("warn", "Aucun compte dans neoberry-users", "neoberry adduser <votre_compte>")
+    except KeyError:
+        mark("fail", "Groupe neoberry-users absent")
+    if Path("/etc/pam.d/neoberry").exists():
+        mark("ok", "Service PAM /etc/pam.d/neoberry")
+    else:
+        mark("fail", "/etc/pam.d/neoberry absent")
+    sudoers = Path("/etc/sudoers.d/neoberry-service")
+    if not sudoers.exists():
+        mark("fail", "Fichier sudoers absent : reboot, mise à jour et rfkill impossibles")
+    elif os.geteuid() == 0:
+        code, _ = run("visudo", "-cf", str(sudoers))
+        mark("ok" if code == 0 else "fail", "Fichier sudoers valide" if code == 0 else "Fichier sudoers invalide")
+    if Path("/etc/sudoers.d/neoberry").exists():
+        mark("warn", "Ancien /etc/sudoers.d/neoberry encore présent",
+             "il donne des droits à votre compte : supprimez-le après vérification")
+
+
+# [DOC-04]
+def check_config():
+    section("Configuration")
+    if not ENV_FILE.exists():
+        mark("fail", f"{ENV_FILE} absent", "sudo dpkg-reconfigure neoberry")
+        return {}
+    st = ENV_FILE.stat()
+    if stat.S_IMODE(st.st_mode) & 0o007:
+        mark("fail", f"{ENV_FILE} lisible par tous", f"sudo chmod 640 {ENV_FILE}")
+    else:
+        mark("ok", f"{ENV_FILE} protégé ({oct(stat.S_IMODE(st.st_mode))})")
+    if not os.access(ENV_FILE, os.R_OK):
+        mark("info", "Lancez « sudo neoberry doctor » pour vérifier le contenu de la configuration")
+        return {}
+    env = env_values()
+    if len(env.get("NEOBERRY_SECRET", "")) < 32:
+        mark("fail", "Clé de session trop courte ou absente")
+    else:
+        mark("ok", "Clé de session présente")
+    if env.get("NEOBERRY_ENV") != "production":
+        mark("warn", "NEOBERRY_ENV n'est pas « production » : identifiants de développement possibles")
+    if env.get("NEOBERRY_CERT"):
+        ok = Path(env["NEOBERRY_CERT"]).exists() and Path(env.get("NEOBERRY_KEY", "")).exists()
+        mark("ok" if ok else "fail", "HTTPS activé" if ok else "Certificat HTTPS introuvable")
+    else:
+        mark("warn", "HTTPS désactivé : mots de passe envoyés en clair sur le réseau", "sudo neoberry https")
+    return env
+
+
+# [DOC-05]
+def check_firmware(board):
+    section("Mesures matérielles (vcgencmd)")
+    if not board["is_pi"]:
+        mark("info", "Ignoré hors Raspberry Pi")
+        return
+    if not shutil.which("vcgencmd"):
+        mark("warn", "vcgencmd absent : pas de throttling, tension ni fréquence fiables",
+             "sudo apt install raspi-utils")
+        return
+    user = SERVICE_USER if os.geteuid() == 0 else None
+    code, out = run("vcgencmd", "measure_temp", user=user)
+    if code == 0:
+        mark("ok", f"vcgencmd utilisable par le service ({out})")
+    else:
+        mark("fail", "vcgencmd refusé pour le service", "sudo adduser neoberry video")
+    code, out = run("vcgencmd", "get_throttled")
+    if code == 0 and "=" in out:
+        value = int(out.split("=")[1], 16)
+        if value & 0x1:
+            mark("fail", "Sous-tension EN COURS", "alimentation 5 V trop faible ou câble trop fin")
+        elif value & 0x50000:
+            mark("warn", f"Sous-tension ou throttling survenus depuis le démarrage ({out})",
+                 "vérifiez l'alimentation (2,5 A pour un Pi 3, 3 A pour un Pi 4, 5 A pour un Pi 5)")
+        else:
+            mark("ok", "Alimentation stable depuis le démarrage")
+    if board["pi5"]:
+        volts = hardware.input_voltage()
+        if volts:
+            mark("ok" if volts >= 4.85 else "warn", f"Tension d'entrée {volts} V")
+
+
+# [DOC-06]
+def check_bluetooth(board):
+    section("Bluetooth")
+    adapters = sorted(p.name for p in Path("/sys/class/bluetooth").glob("hci*")) if Path("/sys/class/bluetooth").exists() else []
+    if not adapters:
+        if board["expects_radio"]:
+            mark("fail", "Aucun adaptateur alors que ce modèle a du Bluetooth intégré",
+                 "dmesg | grep -i -E 'bluetooth|hci0' ; sudo apt install --reinstall pi-bluetooth")
+        else:
+            mark("info", "Pas de Bluetooth intégré sur ce modèle (dongle USB possible)")
+        return
+    mark("ok", f"Adaptateur : {', '.join(adapters)}")
+    rf = None
+    try:
+        from core.bluetooth import rfkill_state
+        rf = rfkill_state()
+    except Exception:
+        pass
+    if rf and rf["hard"]:
+        mark("fail", "Bloqué matériellement (rfkill hard)")
+    elif rf and rf["soft"]:
+        mark("warn", "Bloqué par rfkill", "sudo rfkill unblock bluetooth (ou bouton Débloquer dans NeoBerry)")
+    else:
+        mark("ok", "Non bloqué par rfkill")
+    code, out = run("systemctl", "is-active", "bluetooth")
+    mark("ok" if out == "active" else "fail", f"Service bluetooth : {out or 'inconnu'}",
+         "" if out == "active" else "sudo systemctl enable --now bluetooth")
+    code, out = run("hciconfig", adapters[0])
+    if code == 0:
+        if "UP RUNNING" in out:
+            mark("ok", f"{adapters[0]} allumé")
+        else:
+            mark("warn", f"{adapters[0]} éteint (DOWN)", "bouton Allumer dans NeoBerry, puis vérifiez l'alimentation")
+
+
+# [DOC-07]
+def check_service(env):
+    section("Service")
+    if not Path("/run/systemd/system").exists():
+        mark("warn", "systemd n'est pas le système d'init : service non géré ici")
+        return
+    _, active = run("systemctl", "is-active", "neoberry")
+    _, enabled = run("systemctl", "is-enabled", "neoberry")
+    mark("ok" if active == "active" else "fail", f"neoberry : {active or 'inconnu'}",
+         "" if active == "active" else "neoberry start ; neoberry logs")
+    mark("info", f"Démarrage automatique : {'oui' if enabled == 'enabled' else 'non'}")
+    if Path("/etc/systemd/system/neoberry.service").exists():
+        mark("warn", "Un ancien service /etc/systemd/system/neoberry.service masque celui du paquet",
+             "sudo mv /etc/systemd/system/neoberry.service{,.old} && sudo systemctl daemon-reload")
+    bind = env.get("NEOBERRY_BIND", "0.0.0.0:5000")
+    port = int(bind.rsplit(":", 1)[-1]) if bind.rsplit(":", 1)[-1].isdigit() else 5000
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            mark("ok", f"Port {port} à l'écoute")
+    except OSError:
+        mark("fail" if active == "active" else "warn", f"Rien n'écoute sur le port {port}")
+
+
+def main():
+    print("NeoBerry — diagnostic")
+    board = check_board()
+    check_python(board)
+    check_account()
+    env = check_config()
+    check_firmware(board)
+    check_bluetooth(board)
+    check_service(env)
+    print(f"\nBilan : {results['ok']} OK, {results['warn']} avertissement(s), {results['fail']} erreur(s)")
+    sys.exit(1 if results["fail"] else 0)
+
+
+if __name__ == "__main__":
+    main()
