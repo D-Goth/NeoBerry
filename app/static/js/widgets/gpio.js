@@ -1,127 +1,107 @@
-/**
- * NeoBerry v2 — widgets/gpio.js
- * GPIO pin buttons, state management, click-to-toggle.
- */
-
 const GPIO = (() => {
 
-  const PINS = [
-    2,3,4,5,6,7,8,9,10,11,
-    12,13,14,15,16,17,18,19,20,21,
-    22,23,24,25,26,27,
-  ];
+  let pins = {};
+  let order = [];
 
-  let _state = {};   // pin → { state: bool, mode: string }
-  let _rendered = false;
+  const $ = id => document.getElementById(id);
 
-  // ── Render grid ────────────────────────────────────────────────────────────
+  // [GPJ-01]
+  function title(pin, p) {
+    if (p.reserved) return `GPIO ${pin} — utilisée par ${p.reserved}`;
+    const mode = { free: 'libre', output: 'sortie', input: 'entrée' }[p.mode] || p.mode;
+    return `GPIO ${pin} — ${mode} · clic droit ou appui long : entrée/sortie`;
+  }
 
-  function _render(simulation = false) {
-    const grid = document.getElementById('gpio-grid');
+  function classes(p) {
+    return ['pin-btn',
+      p.state ? 'active' : '',
+      p.mode === 'input' ? 'input-mode' : '',
+      p.reserved ? 'reserved' : ''].filter(Boolean).join(' ');
+  }
+
+  function render() {
+    const grid = $('gpio-grid');
     if (!grid) return;
-
     grid.innerHTML = '';
-
-    PINS.forEach(pin => {
-      const info = _state[pin] || { state: false, mode: 'output' };
-      const btn  = document.createElement('button');
-      btn.className = `pin-btn${info.state ? ' active' : ''}${info.mode === 'input' ? ' input-mode' : ''}`;
+    order.forEach(pin => {
+      const p = pins[pin];
+      const btn = document.createElement('button');
+      btn.className = classes(p);
       btn.dataset.pin = pin;
-      btn.title = `GPIO ${pin} — ${info.mode}`;
-
-      btn.innerHTML = `
-        <div class="pin-btn__dot"></div>
-        <span class="pin-btn__num">${pin}</span>
-      `;
-
-      if (info.mode !== 'input') {
-        btn.addEventListener('click', () => _toggle(pin));
-      }
-
-      // Right-click → toggle input/output
-      btn.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        const newMode = info.mode === 'input' ? 'output' : 'input';
-        _setMode(pin, newMode);
-      });
-
+      btn.title = title(pin, p);
+      btn.disabled = !!p.reserved;
+      btn.innerHTML = `<div class="pin-btn__dot"></div><span class="pin-btn__num">${pin}</span>`
+        + (p.reserved ? `<span class="pin-btn__tag">${p.reserved.replace('Fonction alternative', 'ALT')}</span>` : '');
+      btn.addEventListener('click', () => toggle(pin));
+      btn.addEventListener('contextmenu', e => { e.preventDefault(); switchMode(pin); });
       grid.appendChild(btn);
     });
-
-    _rendered = true;
-
-    // Sim badge
-    const badge = document.getElementById('gpio-sim-badge');
-    if (badge) badge.style.display = simulation ? 'inline-flex' : 'none';
   }
 
-  // ── Toggle pin ─────────────────────────────────────────────────────────────
+  function update(pin) {
+    const btn = document.querySelector(`.pin-btn[data-pin="${pin}"]`);
+    const p = pins[pin];
+    if (!btn || !p) return;
+    btn.className = classes(p);
+    btn.title = title(pin, p);
+  }
 
-  async function _toggle(pin) {
-    const current = (_state[pin] || {}).state || false;
-    const newState = !current;
-
-    // Optimistic UI
-    applyPinState(pin, newState);
-
-    try {
-      const r = await App.api(`/api/gpio/${pin}`, 'POST', { state: newState });
-      if (!r.ok) applyPinState(pin, current);   // rollback
-    } catch {
-      applyPinState(pin, current);
+  // [GPJ-02]
+  async function toggle(pin) {
+    const p = pins[pin];
+    if (!p || p.reserved || p.mode === 'input') return;
+    const next = !p.state;
+    p.state = next;
+    update(pin);
+    const r = await App.api(`/api/gpio/${pin}`, 'POST', { state: next });
+    if (!r.ok) {
+      p.state = !next;
+      update(pin);
+      App.showToast(r.error || 'Erreur GPIO', 'red');
+    } else {
+      p.mode = 'output';
+      update(pin);
     }
   }
 
-  // ── Set mode ───────────────────────────────────────────────────────────────
-
-  async function _setMode(pin, mode) {
-    try {
-      await App.api(`/api/gpio/${pin}/mode`, 'POST', { mode });
-      if (!_state[pin]) _state[pin] = { state: false, mode };
-      else _state[pin].mode = mode;
-      _updateBtn(pin);
-    } catch (e) {
-      console.error('GPIO mode error:', e);
-    }
+  async function switchMode(pin) {
+    const p = pins[pin];
+    if (!p || p.reserved) return;
+    const mode = p.mode === 'input' ? 'output' : 'input';
+    const r = await App.api(`/api/gpio/${pin}/mode`, 'POST', { mode });
+    if (!r.ok) return App.showToast(r.error || 'Erreur GPIO', 'red');
+    p.mode = mode;
+    p.state = false;
+    update(pin);
   }
 
-  // ── Apply state (from WS broadcast) ───────────────────────────────────────
+  // [GPJ-03]
+  function applySnapshot(data) {
+    pins = {};
+    order = Object.keys(data.pins || {}).map(Number).sort((a, b) => a - b);
+    order.forEach(pin => { pins[pin] = data.pins[pin]; });
+    render();
+    const badge = $('gpio-sim-badge');
+    if (badge) badge.style.display = data.simulation ? 'inline-flex' : 'none';
+    const hdr = $('gpio-header');
+    if (hdr) hdr.textContent = data.header ? `${data.header} broches` : '';
+  }
 
   function applyPinState(pin, state) {
-    if (!_state[pin]) _state[pin] = { state: false, mode: 'output' };
-    _state[pin].state = state;
-    _updateBtn(pin);
+    if (!pins[pin]) return;
+    pins[pin].state = state;
+    if (pins[pin].mode === 'free') pins[pin].mode = 'output';
+    update(pin);
   }
 
-  function _updateBtn(pin) {
-    const btn = document.querySelector(`.pin-btn[data-pin="${pin}"]`);
-    if (!btn) return;
-    const info = _state[pin] || { state: false, mode: 'output' };
-    btn.classList.toggle('active', info.state);
-    btn.classList.toggle('input-mode', info.mode === 'input');
-    btn.title = `GPIO ${pin} — ${info.mode}`;
+  function applyInputs(map) {
+    Object.entries(map || {}).forEach(([pin, state]) => {
+      if (pins[pin] && pins[pin].state !== state) {
+        pins[pin].state = state;
+        update(pin);
+      }
+    });
   }
 
-  // ── Snapshot ───────────────────────────────────────────────────────────────
-
-  function applySnapshot(data) {
-    const simulation = data.simulation || false;
-    const pins = data.pins || {};
-
-    // Normalize
-    _state = {};
-    for (const [pinStr, info] of Object.entries(pins)) {
-      _state[parseInt(pinStr)] = info;
-    }
-
-    if (!_rendered) {
-      _render(simulation);
-    } else {
-      PINS.forEach(p => _updateBtn(p));
-      const badge = document.getElementById('gpio-sim-badge');
-      if (badge) badge.style.display = simulation ? 'inline-flex' : 'none';
-    }
-  }
-
-  return { applySnapshot, applyPinState };
+  return { applySnapshot, applyPinState, applyInputs };
 })();

@@ -1,0 +1,97 @@
+name: Paquet Debian
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Tests unitaires
+        run: |
+          python3 -m pip install --quiet pytest flask flask-login psutil
+          python3 -m pytest -q tests
+
+      - name: Vérifier la syntaxe
+        run: |
+          python3 -m compileall -q app
+          for f in app/static/js/*.js app/static/js/widgets/*.js; do node --check "$f"; done
+          sh -n packaging/DEBIAN/postinst packaging/DEBIAN/prerm packaging/DEBIAN/postrm packaging/DEBIAN/config packaging/files/neoberry
+          python3 -m py_compile packaging/files/neoberry-doctor packaging/files/gunicorn.conf.py
+
+      - name: Vérifier la version du tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "${GITHUB_REF_NAME#v}" = "$(cat VERSION)"
+
+      - name: Construire le paquet
+        run: packaging/build-deb.sh dist
+
+      - name: Lintian
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq lintian
+          lintian --suppress-tags maintainer-script-calls-systemctl,no-manual-page,spelling-error-in-changelog dist/*.deb || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neoberry-deb
+          path: dist/*.deb
+
+  install-arm:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux/arm/v7, image: "debian:bookworm" }
+          - { platform: linux/arm64,  image: "debian:bookworm" }
+          - { platform: linux/arm/v7, image: "debian:trixie" }
+          - { platform: linux/arm64,  image: "debian:trixie" }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: neoberry-deb
+          path: dist
+      - uses: docker/setup-qemu-action@v3
+      - name: Installer le paquet (${{ matrix.image }} ${{ matrix.platform }})
+        run: |
+          docker run --rm --platform ${{ matrix.platform }} -v "$PWD/dist:/dist" ${{ matrix.image }} sh -euxc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq /dist/neoberry_*_all.deb
+            cd /usr/lib/neoberry/app
+            python3 -c "import app; print(\"import OK\")"
+            /usr/lib/neoberry/neoberry-doctor || true
+            apt-get purge -y -qq neoberry
+            test ! -e /etc/neoberry
+          '
+
+  release:
+    needs: [build, install-arm]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: neoberry-deb
+          path: dist
+      - name: Publier dans la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "NeoBerry $GITHUB_REF_NAME" --notes-file packaging/changelog
+          gh release upload "$GITHUB_REF_NAME" dist/*.deb --clobber

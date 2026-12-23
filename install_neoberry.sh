@@ -99,6 +99,7 @@ cat > "${SUDOERS_FILE}" << SUDOEOF
 # NeoBerry v2 — actions système sans mot de passe
 ${APP_USER} ALL=(ALL) NOPASSWD: /sbin/reboot, /sbin/shutdown, /usr/sbin/shutdown
 ${APP_USER} ALL=(ALL) NOPASSWD: /usr/bin/apt-get update, /usr/bin/apt-get upgrade -y
+${APP_USER} ALL=(ALL) NOPASSWD: /usr/sbin/rfkill unblock bluetooth
 SUDOEOF
 chmod 0440 "${SUDOERS_FILE}"
 # Valider la syntaxe sudoers

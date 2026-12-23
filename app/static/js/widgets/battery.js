@@ -44,6 +44,14 @@ const BatteryWidget = (() => {
       </div>
 
       <div class="info-grid pwr-grid">
+        <div class="info-item" id="pwr-in-box" hidden>
+          <div class="info-item__key">Tension d'entrée (5 V)</div>
+          <div class="info-item__val" id="pwr-in">—</div>
+        </div>
+        <div class="info-item" id="pwr-fan-box" hidden>
+          <div class="info-item__key">Ventilateur</div>
+          <div class="info-item__val" id="pwr-fan">—</div>
+        </div>
         <div class="info-item">
           <div class="info-item__key">Tension cœur (SoC)</div>
           <div class="info-item__val" id="pwr-core">—</div>
@@ -82,6 +90,15 @@ const BatteryWidget = (() => {
       lbl.style.color = color;
     }
     if ($('pwr-raw'))  $('pwr-raw').textContent  = thr.raw || '';
+    if ($('pwr-in-box')) {
+      $('pwr-in-box').hidden = p.input_volts == null;
+      $('pwr-in').textContent = p.input_volts != null ? `${p.input_volts} V` : '—';
+      $('pwr-in').style.color = p.input_volts != null && p.input_volts < 4.75 ? STATUS_COLORS.bad : '';
+    }
+    if ($('pwr-fan-box')) {
+      $('pwr-fan-box').hidden = p.fan_rpm == null;
+      $('pwr-fan').textContent = p.fan_rpm != null ? `${p.fan_rpm} tr/min` : '—';
+    }
     if ($('pwr-core')) $('pwr-core').textContent = p.core_voltage != null ? `${p.core_voltage} V` : '—';
     if ($('pwr-boot')) {
       $('pwr-boot').textContent = thr.under_boot ? 'Oui' : 'Non';

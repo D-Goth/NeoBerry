@@ -1,0 +1,15 @@
+neoberry (2.1.0) stable; urgency=medium
+
+  * Premier paquet Debian.
+  * Module Bluetooth réécrit : agent de jumelage, rfkill, résultats asynchrones.
+  * Service dédié (utilisateur neoberry), PAM via /etc/pam.d/neoberry,
+    connexion réservée au groupe neoberry-users.
+  * WebSocket réservé aux sessions connectées.
+  * Bibliothèques et polices embarquées : plus aucune ressource externe.
+  * Détection du modèle (Pi 1 à Pi 5) : grille GPIO 26 ou 40 broches,
+    broches I²C/SPI/UART verrouillées, mesures propres au Pi 5.
+  * Commande « neoberry doctor » et HTTPS en une commande.
+  * Jeton CSRF, en-têtes de sécurité, anti-brute-force sur la connexion.
+  * Rafraîchissement réglable, réglages conservés dans /var/lib/neoberry.
+
+ -- D-Goth <34000182+D-Goth@users.noreply.github.com>  Tue, 08 Dec 2026 02:00:00 +0100

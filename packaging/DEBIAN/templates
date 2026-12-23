@@ -1,0 +1,17 @@
+Template: neoberry/admin_user
+Type: string
+Description: Compte Linux autorisé à se connecter à NeoBerry :
+ Ce compte sera ajouté au groupe neoberry-users. Seuls les membres de ce
+ groupe peuvent se connecter à l'interface. Laissez vide pour le faire
+ plus tard avec : neoberry adduser <utilisateur>
+
+Template: neoberry/autostart
+Type: boolean
+Default: true
+Description: Démarrer NeoBerry automatiquement au démarrage du système ?
+ Si vous répondez non, lancez-le à la main avec : neoberry start
+
+Template: neoberry/port
+Type: string
+Default: 5000
+Description: Port d'écoute de l'interface web :

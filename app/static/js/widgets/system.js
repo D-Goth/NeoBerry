@@ -11,6 +11,7 @@ const SystemWidget = (() => {
     const arc = chart.getDatasetMeta(0).data[0];
     if (!arc) return '#00aaff';
     const { startAngle, endAngle, outerRadius, innerRadius, x, y } = arc;
+    if (![startAngle, endAngle, outerRadius, innerRadius, x, y].every(Number.isFinite)) return '#00aaff';
     const r = (outerRadius + innerRadius) / 2;
     const tmp = document.createElement('canvas');
     tmp.width = chart.width; tmp.height = chart.height;
@@ -35,6 +36,7 @@ const SystemWidget = (() => {
           const arc = chart.getDatasetMeta(0).data[0];
           if (!arc) return;
           const { startAngle, endAngle, innerRadius, outerRadius, x, y } = arc;
+          if (![startAngle, endAngle, innerRadius, outerRadius, x, y].every(Number.isFinite)) return;
           const ctx = chart.ctx;
           const g = ctx.createConicGradient(startAngle, x, y);
           g.addColorStop(0.00, '#00aaff'); g.addColorStop(0.25, '#39d353');
@@ -181,6 +183,8 @@ const SystemWidget = (() => {
       const chart = _charts[g.id];
       if (!chart) return;
       const raw = g.get(data);
+      const wrap = chart.canvas.closest('.gauge-wrap');
+      if (wrap) wrap.hidden = raw == null;
       if (raw == null) return;
       const pct = Math.min(100, Math.max(0, (raw / g.max) * 100));
       chart.data.datasets[0].data = [pct, 100 - pct];

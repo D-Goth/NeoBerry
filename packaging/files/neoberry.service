@@ -1,0 +1,24 @@
+# [PKG-01]
+[Unit]
+Description=NeoBerry - tableau de bord Raspberry Pi
+After=network-online.target bluetooth.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=neoberry
+Group=neoberry
+EnvironmentFile=/etc/neoberry/neoberry.env
+Environment=LG_WD=/var/lib/neoberry
+WorkingDirectory=/usr/lib/neoberry/app
+ExecStart=/usr/bin/gunicorn -c /usr/lib/neoberry/gunicorn.conf.py app:app
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+ProtectHome=yes
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=neoberry
+
+[Install]
+WantedBy=multi-user.target

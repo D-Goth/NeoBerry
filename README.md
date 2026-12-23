@@ -13,25 +13,77 @@
 
 ---
 
-## 🚀 Installation rapide
+## 🚀 Installation (paquet Debian)
+
+Téléchargez `neoberry_X.Y.Z_all.deb` depuis la page [Releases](https://github.com/D-Goth/NeoBerry/releases), puis :
+
+```bash
+sudo apt install ./neoberry_*_all.deb
+```
+
+apt installe toutes les dépendances. L'installation vous demande :
+- le **compte Linux autorisé** à se connecter (ajouté au groupe `neoberry-users`) ;
+- si NeoBerry doit **démarrer au boot** ;
+- le **port** de l'interface (5000 par défaut).
+
+Accès : `http://<IP_DU_PI>:5000`, avec votre **compte Linux** (PAM).
+
+Compatible Raspberry Pi OS / Debian 12+ / Ubuntu 24.04+ (arm64, armhf, x86).
+
+### Mettre à jour
+
+```bash
+sudo apt install ./neoberry_<nouvelle-version>_all.deb
+```
+
+Votre configuration (`/etc/neoberry/neoberry.env`) et votre choix de démarrage automatique sont conservés.
+
+### Venir d'une installation par `install_neoberry.sh`
+
+Le paquet met l'ancien service de côté (`/etc/systemd/system/neoberry.service.pre-deb`). Après vérification, vous pouvez supprimer l'ancien dossier `~/NeoBerry`, son `venv` et le fichier `/etc/sudoers.d/neoberry`, qui ne servent plus.
+
+### Désinstaller
+
+```bash
+sudo apt remove neoberry   # garde la configuration
+sudo apt purge neoberry    # supprime aussi la configuration
+```
+
+### Construire le paquet soi-même
 
 ```bash
 git clone https://github.com/D-Goth/NeoBerry.git
 cd NeoBerry
-bash install_neoberry.sh
+packaging/build-deb.sh      # → dist/neoberry_X.Y.Z_all.deb
 ```
 
-Le script se ré-élève seul en `sudo` — pas besoin de le préfixer. Il installe les dépendances système, crée le virtualenv, génère le `.env` et configure le service systemd.
+---
+
+## 🍓 Compatibilité des modèles
+
+NeoBerry détecte le modèle au démarrage et adapte la grille GPIO et les mesures disponibles. Un seul paquet sert pour tous les modèles (32 et 64 bits). Système requis : Raspberry Pi OS **Bookworm ou plus récent** (Python 3.11).
+
+| Modèle | Connecteur | Bluetooth / Wi-Fi | Mesures en plus | Rafraîchissement par défaut |
+|---|---|---|---|---|
+| Pi 1 A / B | 26 broches (rév. 1 ou 2) | — | — | 5 s |
+| Pi 1 A+ / B+, Pi 2 | 40 broches | — | — | 5 s (Pi 1), 2 s (Pi 2) |
+| Zero / **Zero W** | 40 broches | Zero W : oui | Signal Wi-Fi | 5 s |
+| Zero 2 W | 40 broches | oui | Signal Wi-Fi | 2 s |
+| **3B / 3B+** / 3A+ | 40 broches | oui | — | 2 s |
+| **4B** / 400 | 40 broches | oui | EEPROM | 2 s |
+| 5 / 500 | 40 broches | oui | Tension d'entrée 5 V, T° PMIC, ventilateur, EEPROM | 2 s |
+
+Les modèles en gras font partie du matériel de test. Le rafraîchissement se règle dans la barre du haut (⟳).
+
+Les broches déjà utilisées par I²C, SPI, UART ou 1-Wire sont verrouillées dans la grille GPIO, pour ne pas perturber le matériel branché. NeoBerry ne configure une broche qu'au moment où vous l'utilisez.
+
+### Diagnostic
 
 ```bash
-# Démarrer
-bash run_neoberry.sh --start
-
-# Accès
-http://<IP_DU_PI>:5000
+sudo neoberry doctor
 ```
 
-Connexion avec votre **compte Linux** (authentification PAM).
+Vérifie le modèle, les dépendances, les droits du service (groupes `video`, `gpio`, `bluetooth`, `shadow`), le Bluetooth (rfkill, adaptateur), l'alimentation (sous-tension), la configuration et le service. Lancez-le sur chaque Pi après installation.
 
 ---
 
@@ -58,18 +110,19 @@ Identifiants dev : **admin / neoberry**
 
 ## 🔧 Gestion du service
 
-Toutes les commandes utilisent `bash script.sh` — le script se ré-élève en `sudo` automatiquement pour les actions qui en ont besoin.
-
 ```bash
-bash run_neoberry.sh --start     # Démarrer
-bash run_neoberry.sh --stop      # Arrêter
-bash run_neoberry.sh --restart   # Redémarrer
-bash run_neoberry.sh --status    # État du service
-bash run_neoberry.sh --logs      # Logs en direct (Ctrl+C pour quitter)
-bash run_neoberry.sh --update    # git pull + redémarrage automatique
-bash run_neoberry.sh --dev       # Mode développement (sans root)
-bash run_neoberry.sh --help      # Aide
+neoberry start | stop | restart   # Gérer le service
+neoberry status                   # État du service
+neoberry logs                     # Journaux en direct (Ctrl+C pour quitter)
+neoberry enable | disable         # Démarrage automatique au boot
+neoberry adduser <utilisateur>    # Autoriser un autre compte Linux
+neoberry doctor                   # Diagnostic complet (avec sudo)
+neoberry https | http             # Activer / désactiver HTTPS
+neoberry url                      # Adresse de l'interface
+neoberry version                  # Version installée
 ```
+
+En développement (sans paquet), `bash run_neoberry.sh --dev` reste disponible.
 
 ---
 
@@ -131,8 +184,18 @@ bash run_neoberry.sh --help      # Aide
 - OS, hostname, architecture, uptime, date dernière MAJ
 
 ### Authentification
-- **PAM** — comptes Linux système (production)
-- **Fallback dev** — `admin / neoberry` si PAM indisponible
+- **PAM** — comptes Linux du système, via le service PAM dédié `/etc/pam.d/neoberry`
+- Connexion réservée aux membres du groupe **`neoberry-users`**
+- **Fallback dev** — `admin / neoberry`, uniquement hors paquet et si PAM est absent (désactivé en production)
+
+### Sécurité
+- Service exécuté par un utilisateur système dédié `neoberry`, jamais par root
+- Actions root limitées à une liste fermée de commandes (`/etc/sudoers.d/neoberry-service`)
+- WebSocket et API réservés aux sessions connectées
+- Jeton CSRF sur toutes les actions, en-têtes de sécurité (CSP stricte sans script en ligne, X-Frame-Options…), cookies `HttpOnly` / `SameSite`
+- Blocage de 5 minutes après 5 échecs de connexion depuis une même adresse
+- HTTPS en une commande : `sudo neoberry https` (certificat auto-signé)
+- Aucune ressource externe : bibliothèques JS et polices embarquées (fonctionne hors ligne)
 
 ---
 
@@ -191,8 +254,11 @@ libpam0g-dev python3-pam
 
 ```
 NeoBerry/
-├── install_neoberry.sh     ← Installateur (auto-sudo, systemd, groupes)
-├── run_neoberry.sh         ← Gestionnaire service (start/stop/dev/logs…)
+├── VERSION                 ← Version du paquet
+├── packaging/              ← Paquet Debian (build-deb.sh, scripts, service, sudoers)
+├── docs/REFERENCES.md      ← Codes [MOD-NN] du code source
+├── install_neoberry.sh     ← Ancien installateur (remplacé par le .deb)
+├── run_neoberry.sh         ← Lancement en mode développement (--dev)
 ├── requirements.txt
 ├── DEV_READ.md             ← Guide développeur
 └── app/
@@ -239,30 +305,37 @@ NeoBerry/
 
 ---
 
-## 🔐 Variables d'environnement
+## 🔐 Configuration
 
-Fichier `app/.env` (généré automatiquement par `install_neoberry.sh`) :
+Fichier `/etc/neoberry/neoberry.env`, créé à l'installation et jamais écrasé par une mise à jour :
 
 ```env
-# Clé secrète Flask — générée aléatoirement à l'installation
-NEOBERRY_SECRET=xxxxx
-
-# Environnement
-FLASK_ENV=production
-
-# Credentials fallback dev (PAM indisponible uniquement)
-# NEOBERRY_DEV_USER=admin
-# NEOBERRY_DEV_PASS=neoberry
+NEOBERRY_SECRET=xxxxx              # clé de session, générée aléatoirement
+NEOBERRY_ENV=production            # désactive le fallback dev
+NEOBERRY_BIND=0.0.0.0:5000         # adresse et port d'écoute
+NEOBERRY_PAM_SERVICE=neoberry      # service PAM utilisé
+NEOBERRY_GROUP=neoberry-users      # groupe autorisé à se connecter
+NEOBERRY_DATA=/var/lib/neoberry    # réglages enregistrés depuis l'interface
+NEOBERRY_CERT=…  NEOBERRY_KEY=…    # ajoutés par « neoberry https »
 ```
+
+Après modification : `neoberry restart`.
 
 ---
 
 ## 🐛 Dépannage
 
-**`sudo: ./run_neoberry.sh: commande introuvable`**
+**« Identifiants invalides » alors que le mot de passe est bon**
 ```bash
-# Utiliser bash, pas ./
-bash run_neoberry.sh --start
+# Le compte doit être dans le groupe neoberry-users
+neoberry adduser votre_compte
+```
+
+**Bluetooth : « bloqué par rfkill » ou « adaptateur éteint »**
+Utilisez le bouton Débloquer / Allumer de la fenêtre Bluetooth. Si la puce refuse de s'allumer :
+```bash
+dmesg | grep -i bluetooth   # erreurs firmware / UART
+vcgencmd get_throttled      # 0x0 attendu ; sinon alimentation trop faible
 ```
 
 **Logs d'erreur `AssertionError: write() before start_response`**
@@ -270,12 +343,12 @@ bash run_neoberry.sh --start
 # Eventlet installé par erreur — le désinstaller
 source venv/bin/activate
 pip uninstall eventlet -y
-bash run_neoberry.sh --restart
+neoberry restart
 ```
 
 **Badge WebSocket rouge / "Déconnecté"**
 ```bash
-bash run_neoberry.sh --logs
+neoberry logs
 # Chercher la cause dans les logs, souvent lié à eventlet (voir ci-dessus)
 ```
 
